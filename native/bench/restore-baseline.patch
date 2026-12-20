@@ -1,0 +1,217 @@
+diff --git a/compiler/src/tree.rs b/compiler/src/tree.rs
+index 46a214c..a65a40c 100644
+--- a/compiler/src/tree.rs
++++ b/compiler/src/tree.rs
+@@ -32,15 +32,6 @@ impl<T: Ord> Pool<T> {
+     }
+ }
+ 
+-impl Pool<String> {
+-    fn intern(&mut self, text: &str) -> u16 {
+-        if let Some(&id) = self.ids.get(text) {
+-            return id;
+-        }
+-        self.id(text.to_owned())
+-    }
+-}
+-
+ pub fn compile(input: &str) -> Image {
+     compile_with(input, |_| None)
+ }
+@@ -97,17 +88,17 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
+             attrs.sort_unstable();
+             let attrs = maps.id(attrs
+                 .into_iter()
+-                .map(|(k, v)| (strings.intern(k), strings.intern(v)))
++                .map(|(k, v)| (strings.id(k.into()), strings.id(v.into())))
+                 .collect());
+             result
+                 .nodes
+-                .push([parent, 0, strings.intern(tag), 0, attrs]);
++                .push([parent, 0, strings.id(tag.into()), 0, attrs]);
+             stack.push(idx);
+             elements.push(Some(el));
+         } else if let Some(text) = node.value().as_text() {
+             result
+                 .nodes
+-                .push([parent, small(idx + 1), 0, strings.intern(text), 0]);
++                .push([parent, small(idx + 1), 0, strings.id(text.to_string()), 0]);
+             elements.push(None);
+         }
+     }
+@@ -133,7 +124,7 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
+             let entries = style
+                 .iter()
+                 .filter(|(k, _)| !k.starts_with("--"))
+-                .map(|(k, v)| (strings.intern(k), strings.intern(v)))
++                .map(|(k, v)| (strings.id(k.clone()), strings.id(v.clone())))
+                 .collect();
+             ids.push(maps.id(entries));
+             let end = result.nodes[i][1] as usize;
+@@ -196,48 +187,21 @@ pub fn compile_file(path: &std::path::Path) -> std::io::Result<(Image, Vec<std::
+ 
+ impl Image {
+     pub fn rust(&self) -> String {
+-        use std::fmt::Write;
+-        let mut source = format!(
+-            "static STRINGS:&[&str]=&{:?}; static NODES:&[[u16;5]]=&{:?}; static MAPS:&[&[(u16,u16)]]=&[",
++        let maps = self
++            .maps
++            .iter()
++            .map(|m| format!("&{m:?}"))
++            .collect::<Vec<_>>()
++            .join(",");
++        let widths = self
++            .variants
++            .iter()
++            .map(|(w, v)| format!("({w},&{v:?})"))
++            .collect::<Vec<_>>()
++            .join(",");
++        format!(
++            "static STRINGS:&[&str]=&{:?}; static NODES:&[[u16;5]]=&{:?}; static MAPS:&[&[(u16,u16)]]=&[{maps}]; static WIDTHS:&[(u32,&[u16])]=&[{widths}];",
+             self.strings, self.nodes
+-        );
+-        for map in &self.maps {
+-            write!(source, "&{map:?},").unwrap();
+-        }
+-        source.push_str(" ];");
+-        // A later media query can restore a previous row. Share only exact matches.
+-        let mut rows = BTreeMap::new();
+-        if self.variants.len() > 2 {
+-            for (i, (_, row)) in self.variants.iter().enumerate() {
+-                let (_, count) = rows.entry(row.as_slice()).or_insert((i, 0usize));
+-                *count += 1;
+-            }
+-            for (row, &(i, count)) in &rows {
+-                if count > 1 {
+-                    write!(source, "static R{i}:&[u16]=&{row:?};").unwrap();
+-                }
+-            }
+-        }
+-        source.push_str("static WIDTHS:&[(u32,&[u16])]=&[");
+-        for (w, row) in &self.variants {
+-            match rows.get(row.as_slice()) {
+-                Some((i, 2..)) => write!(source, "({w},R{i}),"),
+-                _ => write!(source, "({w},&{row:?}),"),
+-            }
+-            .unwrap();
+-        }
+-        source.push_str("];");
+-        source
++        )
+     }
+ }
+-#[test]
+-fn repeated_width_rows_are_emitted_once() {
+-    let image = compile(
+-        "<style>p{padding:8px}@media(min-width:500px){p{padding:16px}}@media(min-width:901px){p{padding:8px}}</style><p>test</p>",
+-    );
+-    assert_eq!(image.variants.len(), 3);
+-    let source = image.rust();
+-    assert_eq!(source.matches("static R0:").count(), 1);
+-    assert!(source.contains("(0,R0)"));
+-    assert!(source.contains("(901,R0)"));
+-}
+diff --git a/src/graphics.rs b/src/graphics.rs
+index 32a98e8..7add37b 100644
+--- a/src/graphics.rs
++++ b/src/graphics.rs
+@@ -46,9 +46,6 @@ pub struct Graphics {
+     surface: ID2D1RenderTarget,
+     ink: ID2D1SolidColorBrush,
+     write: IDWriteFactory,
+-    // Small surface-local caches. Layouts retain their own COM references.
+-    colors: RefCell<Vec<(u32, ID2D1SolidColorBrush)>>,
+-    families: RefCell<Vec<windows::core::HSTRING>>,
+     formats: RefCell<HashMap<(u32, bool), IDWriteTextFormat>>,
+ }
+ impl Graphics {
+@@ -140,8 +137,6 @@ impl Graphics {
+                 write,
+                 surface,
+                 ink,
+-                colors: RefCell::default(),
+-                families: RefCell::default(),
+                 formats: RefCell::new(HashMap::new()),
+             })
+         }
+@@ -268,25 +263,6 @@ impl Graphics {
+                 .CreateTextLayout(text, &*base, 65536., 1_000_000.)
+         }
+     }
+-    pub(crate) fn apply_family(
+-        &self,
+-        layout: &IDWriteTextLayout,
+-        range: DWRITE_TEXT_RANGE,
+-        name: &str,
+-    ) -> Result<()> {
+-        let mut names = self.families.borrow_mut();
+-        if let Some(family) = names.iter().find(|s| *s == name) {
+-            return unsafe { layout.SetFontFamilyName(family, range) };
+-        }
+-        let family = windows::core::HSTRING::from(name);
+-        unsafe {
+-            layout.SetFontFamilyName(&family, range)?;
+-        }
+-        if names.len() < 16 {
+-            names.push(family);
+-        }
+-        Ok(())
+-    }
+     pub fn colored_run(
+         &self,
+         layout: &IDWriteTextLayout,
+@@ -294,16 +270,8 @@ impl Graphics {
+         c: u32,
+     ) -> Result<()> {
+         unsafe {
+-            let mut colors = self.colors.borrow_mut();
+-            if let Some((_, brush)) = colors.iter().find(|(key, _)| *key == c) {
+-                return layout.SetDrawingEffect(brush, range);
+-            }
+             let ink = self.surface.CreateSolidColorBrush(&color(c, 1.), None)?;
+-            layout.SetDrawingEffect(&ink, range)?;
+-            if colors.len() < 32 {
+-                colors.push((c, ink));
+-            }
+-            Ok(())
++            layout.SetDrawingEffect(&ink, range)
+         }
+     }
+     pub fn draw_paragraph(&self, x: f32, y: f32, layout: &IDWriteTextLayout) {
+diff --git a/src/viewer/render.rs b/src/viewer/render.rs
+index a68ef2a..c5987d5 100644
+--- a/src/viewer/render.rs
++++ b/src/viewer/render.rs
+@@ -5,7 +5,10 @@ use crate::{
+     style::{self, number},
+ };
+ use taffy::prelude::*;
+-use windows::{Win32::Graphics::DirectWrite::*, core::Result};
++use windows::{
++    Win32::Graphics::DirectWrite::*,
++    core::{HSTRING, Result},
++};
+ 
+ pub struct Viewer {
+     doc: Document,
+@@ -188,7 +191,7 @@ impl<'a> Runs<'a> {
+                     other => other,
+                 };
+                 if !family.is_empty() && family != "Segoe UI" {
+-                    g.apply_family(&layout, range, family)?;
++                    layout.SetFontFamilyName(&HSTRING::from(family), range)?;
+                 }
+                 if let Some(c) = color(n.css("color")) {
+                     g.colored_run(&layout, range, c)?;
+@@ -359,9 +362,7 @@ fn flatten(
+     {
+         page.draw.push(Draw { bounds: b, paint });
+     }
+-    // Only contexts change during traversal. Read each child directly.
+-    for i in 0..tree.child_count(key) {
+-        let child = tree.get_child_id(key, i);
++    for child in tree.children(key).unwrap() {
+         flatten(tree, child, b.x, b.y, page)?;
+     }
+     Ok(())

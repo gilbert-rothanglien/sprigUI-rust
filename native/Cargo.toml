@@ -1,0 +1,43 @@
+[workspace]
+members = ["compiler"]
+resolver = "3"
+
+[package]
+name = "sprig-native"
+default-run = "viewer"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+sprig-compiler = { path = "compiler" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
+
+[profile.release.package.sprig-native]
+opt-level = "z"
+
+[features]
+probe = []
+default = ["live"]
+live = ["dep:sprig-compiler"]
+
+[dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_System_Memory", "Win32_Security", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_WindowsAndMessaging"] }
+sprig-compiler = { path = "compiler", optional = true }
+windows-numerics = "0.3.1"
+taffy = { version = "0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Foundation", "Win32_System_Com"] }
+
+[[bin]]
+name="probe"
+path="src/bin/probe.rs"
+required-features=["probe"]
+
+[profile.release.package.taffy]
+opt-level = "z"

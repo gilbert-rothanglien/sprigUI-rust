@@ -1,0 +1,26 @@
+:root { --ink:#193f36; --muted:#506962; color:var(--ink); background:#faf9f3; font-family:Segoe UI; font-size:16px }
+body { margin:0 auto; padding:26px 5%; max-width:1260px }
+header, footer { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:14px }
+header { padding-bottom:21px; border-bottom:1px solid #cdd6cc }
+strong { color:var(--ink); font-weight:700; font-size:17px }
+.lead { padding:46px 0 38px }
+.eyebrow,.marker { font-size:12px; font-weight:700; color:#337058 }
+h1,h2 { font-family:Georgia; font-weight:400 }
+h1 { font-size:46px; margin:10px 0 14px }
+.lead p { max-width:660px; font-size:18px; color:var(--muted) }
+section { display:grid; grid-template-columns:repeat(3, 1fr); gap:18px }
+article { background:#e0ecdc; border-radius:18px; padding:25px; display:flex; flex-direction:column }
+.lake { background:#dcebed }
+.lake .marker { color:#235a72 }
+.coast { background:#f6e5d4 }
+.coast .marker { color:#974928 }
+h2 { font-size:26px; margin:22px 0 10px }
+article p { flex-grow:1; font-size:15px; color:#344f48 }
+.distance { margin-top:25px; font-size:14px; font-weight:600 }
+footer { margin-top:34px; font-size:13px }
+@media(max-width:800px) {
+ section {grid-template-columns:1fr}
+ h1 {font-size:34px}
+ .lead {padding:24px 0}
+ header {flex-direction:column; align-items:flex-start; gap:5px}
+}

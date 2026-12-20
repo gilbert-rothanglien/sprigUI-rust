@@ -1,0 +1,3 @@
+#shuffle {width:100%; height:46px; gap:10px; background:var(--ink); color:white; font:600 15px "Segoe UI",sans-serif}
+#shuffle:hover {background:var(--green)}
+button:disabled {opacity:.5}

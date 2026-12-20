@@ -1,0 +1,6 @@
+fieldset {border:0; padding:0; margin:26px 0 30px}
+legend {padding:0}
+#colors {gap:16px; padding:15px 4px 0}
+#colors input {appearance:none; margin:0; width:30px; height:30px; border-radius:50%}
+#colors input:checked {outline:2px solid var(--ink); outline-offset:3px}
+#colors input:focus-visible {box-shadow:0 0 0 6px #8ac4ff}

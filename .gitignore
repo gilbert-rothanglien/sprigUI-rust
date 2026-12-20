@@ -1,0 +1,33 @@
+# Cargo build products, generated page tables and benchmark binaries
+target/
+**/*.rs.bk
+*.pdb
+*.map
+*.exe
+*.dll
+*.msi
+*.raw
+
+# Local browser profiles and logs
+*.WebView2/
+*.log
+node_modules/
+
+# Editor and OS metadata
+.idea/
+.vs/
+.vscode/
+*.swp
+*.suo
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12

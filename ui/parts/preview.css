@@ -1,0 +1,6 @@
+section {position:relative; background:radial-gradient(#ccd9ce .85px, transparent 1px) center/18px 18px,#f1f5ef; border:1px solid var(--line); border-radius:18px; min-height:440px}
+section {container-type:size}
+canvas {position:absolute; inset:0; margin:auto; width:min(86cqw,86cqh); height:min(86cqw,86cqh)}
+.tag, .caption {position:absolute; left:22px; font:12px Consolas,monospace; color:#526e60}
+.tag {top:20px; letter-spacing:1.5px}
+.caption {bottom:20px}

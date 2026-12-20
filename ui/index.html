@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-{{css_hash}}'; script-src 'sha256-{{js_hash}}'; base-uri 'none'; form-action 'none'">
+<title>Form Studio</title>
+<style>{{css}}</style><script type="module">{{js}}</script></head><body>
+<header>
+  <svg width="31" height="31" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+    <path d="M15 30V17C7 17 2 12 2 4c9 0 15 4 15 13v4C18 12 22 8 31 8c0 10-5 15-14 16v6Z"/>
+  </svg>
+  <strong>Sprig</strong><span class="divider"></span>Form Studio
+  <span id="status" role="status">Connecting</span>
+</header>
+<main>
+  <!--sprig:preview-->
+  <aside>
+    <div class="heading"><h1>Bloom</h1>
+      <button id="reset" title="Reset to defaults" aria-label="Reset to defaults">
+        <svg viewBox="0 0 24 24"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg>
+      </button>
+    </div>
+    <p>Shape a flower with a few parameters.</p>
+    <label>Petals <output for="petals"></output>
+      <input id="petals" type="range" min="5" max="32" value="18">
+    </label>
+    <label>Twist <output for="twist"></output>
+      <input id="twist" type="range" min="-80" max="80" value="36">
+    </label>
+    <label>Width <output for="width"></output>
+      <input id="width" type="range" min="10" max="90" value="54">
+    </label>
+    <!--sprig:palette-->
+    <!--sprig:shuffle-->
+  </aside>
+</main>
+<footer><span id="version">Sprig UI</span><span>Rust &nbsp; / &nbsp; WebView2</span></footer>
+</body></html>
+
