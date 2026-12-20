@@ -76,6 +76,19 @@ impl Image {
                 plan[i][4] = 1;
             }
             let mut binding = attr("data-bind");
+            if let Some(key) = attr("bind:value") {
+                if binding.is_some()
+                    || self.strings[tag as usize] != "input"
+                    || !matches!(attr("type"), None | Some("text" | "search"))
+                    || scope.is_some()
+                    || attr("readonly").is_some()
+                    || attr("disabled").is_some()
+                {
+                    return Err("bind:value requires an editable text input outside a list".into());
+                }
+                plan[i][4] |= 4;
+                binding = Some(key);
+            }
             if end as usize == i + 2 {
                 let text = self.strings[self.nodes[i + 1][3] as usize].trim();
                 if let Some(key) = text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
@@ -109,7 +122,33 @@ impl Image {
             )
             .unwrap();
         }
-        writeln!(source,"}} fn sprig_viewer()->sprig_native::viewer::Viewer{{use sprig_native::viewer::*; Viewer::compiled(Tables{{strings:STRINGS,nodes:NODES,maps:MAPS,widths:WIDTHS}},PLAN,&{uses:?})}}").unwrap();
+        source.push_str("} #[allow(dead_code)] #[derive(Default)] pub struct SprigState {");
+        let mut sync = String::new();
+        let mut edits = String::new();
+        for (key, (_, kind)) in &slots {
+            if matches!(key.as_str(), "self" | "super" | "crate") {
+                return Err(format!("reserved state field {key}"));
+            }
+            let field = key.to_ascii_uppercase();
+            let id = slots[key].0;
+            if plan.iter().any(|r| r[0] == id && r[4] & 4 != 0) {
+                write!(edits, "{id}=>&mut self.state.r#{key},").unwrap();
+            }
+            let (ty, op) = match *kind {
+                "Text" => ("String", "sync_text"),
+                "Flag" => ("bool", "sync_flag"),
+                _ => ("Vec<(String,String)>", "sync_list"),
+            };
+            write!(source, "pub r#{key}:{ty},").unwrap();
+            write!(sync, "ui.{op}(fields::{field},&self.r#{key});").unwrap();
+        }
+        writeln!(source,"}} impl SprigState {{pub fn sync(&self,ui:&mut sprig_native::viewer::Viewer)->bool{{{sync}ui.needs_layout()}}}}").unwrap();
+        source.push_str("#[allow(unused_macros)] macro_rules! sprig_model {()=>{fn sync(&mut self)->bool{self.state.sync(&mut self.ui)} fn focus_at(&mut self,page:&Self::Page,x:f32,y:f32){self.ui.focus_at(page,x,y);}");
+        if !edits.is_empty() {
+            write!(source,"fn character(&mut self,c:char)->bool{{let target=match self.ui.focused(){{{edits}_=>return false}};sprig_native::viewer::edit_text(target,c)}}").unwrap();
+        }
+        source.push_str("};}");
+        writeln!(source,"fn sprig_viewer()->sprig_native::viewer::Viewer{{use sprig_native::viewer::*; Viewer::compiled(Tables{{strings:STRINGS,nodes:NODES,maps:MAPS,widths:WIDTHS}},PLAN,&{uses:?})}}").unwrap();
         source.push_str("#[allow(unused_macros)] macro_rules! sprig_click { ($app:ident,$page:expr,$x:expr,$y:expr)=>{if let Some(event)=$app.ui.event($page,$x,$y){match event.handler{");
         for (method, id) in clicks {
             write!(source, "{id}=>$app.on_{method}(event),").unwrap();

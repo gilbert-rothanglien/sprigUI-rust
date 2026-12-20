@@ -2,7 +2,57 @@
 
 The [image converter](../image-converter) is the working example. Its application builds separately so it can use the compact host without enabling live HTML loading.
 
-## Compile a document
+## Automatic state and two-way input
+
+Run the [reading queue](../native/examples/queue.rs) on Windows. The `probe` feature enables the example and benchmark fixtures. Production apps can depend on `reactive` alone.
+
+```powershell
+cargo run --locked --no-default-features --features reactive,probe --example queue
+```
+
+The [HTML](../native/examples/queue/index.html) supplies the field names. The build script calls `compile_file` and `reactive_rust`. Include the emitted Rust in the module with your application. Use fields named `ui: Viewer` and `state: SprigState`, initialized with `sprig_viewer()` and `SprigState::default()`. Put `sprig_model!();` inside the application's `impl Application` alongside `type Page = Page;`. Continue delegating clicks to `sprig_click!(self, page, x, y)`.
+
+```html
+<input bind:value="draft" placeholder="Title">
+<button on:click="add">Add</button>
+<p>{draft}</p>
+<button for="entry in entries" id="{entry.key}" on:click="remove">{entry}</button>
+```
+
+A handler can now mutate ordinary fields on the generated state. This example assumes an application-owned `next: u64` counter.
+
+```rust
+fn on_add(&mut self, _: Click) {
+    self.next += 1;
+    let title = std::mem::take(&mut self.state.draft);
+    self.state.entries.push((self.next.to_string(), title));
+}
+```
+
+Both hosts synchronize before painting. An edit or a click schedules a redraw. Workers still need to wake the host. The generated hook compares text, flags and ordered key/value pairs, cloning only changed text and lists. This scan costs time proportional to the data compared. Fields default to empty strings, false and empty lists. Set initial values on the model when using this mode. The generated state owns all its fields, so manual writes to those viewer slots will be replaced on the next sync.
+
+Click an input to focus it. A green outline indicates focus. Text and search inputs support committed Unicode characters and backspace at the end of a single line. The input and any matching `{draft}` displays update together. Selection, clipboard commands, cursor movement, per-row inputs and password fields are outside this implementation.
+
+## Reusable HTML fragments
+
+Put `<button on:click="{{handler}}">{{label}}</button>` in `parts/action.html`. Reference it on its own line in the document compiled by `compile_file`.
+
+```html
+<sprig-use src="action" handler="add" label="Add"></sprig-use>
+<sprig-use src="action" handler="clear" label="Clear"></sprig-use>
+```
+
+The compiler loads each fragment once, substitutes identifier props and applies the page stylesheet to the expanded elements. Names and values accept ASCII letters, digits, underscores and hyphens. Handler names must also meet the binding rules below. Fragments cannot nest. The returned dependency list includes the fragment paths. Register all paths with Cargo.
+
+## Keyed rows and painting
+
+Use unique stable keys within each list. An unchanged key and label can retain its Taffy subtree and DirectWrite layout across moves. Changed labels rebuild that row. Insertions and removals update the parent, and hit testing uses the new row index. Duplicate keys, some empty-list transitions, inline runs and changed visibility can trigger a full layout.
+
+`Viewer::paint` tracks the preceding display list on retained software bitmaps. It clips redraws to a conservative rectangle and skips unchanged frames when possible. Window targets, different geometry, scrolling, focus changes and invalidated surfaces use full painting. This optimization concerns rendering. The compact host still presents the bitmap through GDI.
+
+For custom drawing, pass the union of changed overlay bounds to `Viewer::draw_dirty`, draw the overlays and call `Graphics::end` once. Its returned rectangle is the active clip. `None` means full drawing. Call `Viewer::invalidate` before replacing a bitmap or when a clip could cross a scaled image. See [Sprig Convert](../image-converter/src/main.rs).
+
+## Explicit binding API
 
 For a sibling package next to `native/`, use these manifest entries.
 
@@ -78,8 +128,8 @@ fn relayout_on_update(&self) -> bool { self.ui.needs_layout() }
 - `{count}` occupies the entire text of one element. Use a separate span inside a sentence. Unset fields are blank. `data-bind="count"` keeps the original child content until the first value arrives.
 - `if="visible"` omits the entire subtree when false or unset. A list accepts an ordered vector of (key, text) strings. Row keys provide IDs for bounds queries. CSS is matched to the template at build time. Nested loops, arbitrary expressions and per-row CSS selector matching are unsupported.
 - Use `on:click` on a box such as a button. The generated dispatcher calls `on_<handler>` on the Rust app with coordinates, bounds and an optional zero-based row index. Inline text merged into an ancestor paragraph has no independent hit box.
-- Rust owns the state. Call the generated field setters through the viewer after changing it. Assigning to an ordinary Rust field alone cannot trigger a UI update. Worker threads send results to the UI thread as in [Sprig Convert](../image-converter/src/main.rs).
-- Equal writes leave a clean page clean. The viewer retains the most recent layout tree for the same viewport and graphics target. A changed nonempty text leaf gets a fresh DirectWrite layout and invalidates its Taffy ancestors. Structural changes, missing leaves, merged inline runs and some empty text transitions use a full rebuild. Painting still traverses the visible display list. Retained resources belong to one graphics target.
+- In explicit mode, call the field setters through the viewer after changing Rust state. Worker threads send results to the UI thread as in [Sprig Convert](../image-converter/src/main.rs).
+- Equal writes leave a clean page clean. The viewer retains the most recent layout tree for the same viewport and graphics target. A changed nonempty text leaf gets a fresh DirectWrite layout and invalidates its Taffy ancestors. Visibility changes, missing leaves, merged inline runs and some empty text transitions can require a full rebuild. Retained resources belong to one graphics target.
 - For an existing app using `page.rust()`, the original `Viewer::new`, `viewer.bindings` and `Viewer::hit` API remains available without the reactive feature.
 
 ## Implement Application

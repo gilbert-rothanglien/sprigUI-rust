@@ -26,6 +26,7 @@ use windows_sys::{
 
 struct Window<A: Application> {
     viewer: A,
+    surrogate: Option<u16>,
     graphics: Option<Graphics>,
     bitmap: Option<windows::Win32::Graphics::Imaging::IWICBitmap>,
     use_hwnd: bool,
@@ -82,6 +83,9 @@ impl<A: Application> Window<A> {
         let g = self.graphics.as_ref().unwrap();
         let scale = dpi as f32 / 96.;
         let h = height as f32 / scale;
+        if self.viewer.sync() {
+            self.page = None;
+        }
         if self.page.is_none() || self.size != size {
             g.resize(width, height, dpi as f32)?;
             let page = self
@@ -185,6 +189,22 @@ unsafe extern "system" fn procedure<A: Application>(
                 with_window::<A>(|s| s.viewer.release());
                 InvalidateRect(hwnd, null(), 0);
             }
+            WM_CHAR => {
+                with_window::<A>(|s| {
+                    let unit = wp as u16;
+                    if (0xd800..=0xdbff).contains(&unit) {
+                        s.surrogate = Some(unit);
+                        return;
+                    }
+                    for c in
+                        char::decode_utf16(s.surrogate.take().into_iter().chain([unit])).flatten()
+                    {
+                        if s.viewer.character(c) {
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                    }
+                });
+            }
             WM_MOUSEWHEEL => {
                 with_window::<A>(|s| {
                     if let Some(page) = &s.page {
@@ -216,6 +236,7 @@ unsafe extern "system" fn procedure<A: Application>(
                     if msg == WM_LBUTTONDOWN {
                         if let Some(page) = &s.page {
                             SetCapture(hwnd);
+                            s.viewer.focus_at(page, x, y);
                             s.viewer.click(page, x, y);
                             if GetCapture() != hwnd {
                                 s.viewer.release();
@@ -378,6 +399,7 @@ pub fn run<A: Application>(
         }));
         STATE.set(Some(Box::new(Window {
             viewer,
+            surrogate: None,
             graphics: None,
             bitmap: None,
             use_hwnd,

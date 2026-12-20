@@ -1,0 +1,10 @@
+<style>
+body { background:white; padding:12px }
+input { background:#eee; padding:6px; height:36px }
+button { height:24px; background:#eef; padding:2px }
+</style>
+<body>
+<input id="edit" bind:value="title">
+<sprig-use src="value" control="echo"></sprig-use>
+<button for="item in items" id="{item.key}" on:click="choose">{item}</button>
+</body>

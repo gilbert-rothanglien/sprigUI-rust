@@ -10,6 +10,8 @@ use windows::{Win32::Graphics::DirectWrite::*, core::Result};
 pub struct Viewer {
     #[cfg(feature = "reactive")]
     pub(super) state: super::reactive::State,
+    #[cfg(feature = "reactive")]
+    previous: std::cell::RefCell<Option<Frame>>,
     doc: Document,
     scroll: f32,
     pub bindings: std::collections::HashMap<String, String>,
@@ -41,6 +43,8 @@ impl Viewer {
         Self {
             #[cfg(feature = "reactive")]
             state: Default::default(),
+            #[cfg(feature = "reactive")]
+            previous: Default::default(),
             doc,
             scroll: 0.,
             bindings: Default::default(),
@@ -229,13 +233,24 @@ impl<'a> Runs<'a> {
 }
 
 #[cfg(feature = "reactive")]
+pub(super) struct Group {
+    slot: u16,
+    index: usize,
+    start: usize,
+    depth: usize,
+    parent: NodeId,
+    rows: Vec<(String, String)>,
+}
+#[cfg(feature = "reactive")]
 pub(super) struct Cache {
     size: (usize, u32, f32),
     tree: TaffyTree<Paint>,
     root: NodeId,
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 struct Paint {
+    #[cfg(feature = "reactive")]
+    input: u16,
     #[cfg(feature = "reactive")]
     action: (u16, Option<usize>),
     #[cfg(feature = "reactive")]
@@ -252,7 +267,18 @@ struct Draw {
     bounds: Box2,
     paint: Paint,
 }
+#[cfg(feature = "reactive")]
+struct Frame {
+    key: (usize, u64, u32, f32, f32, u32, u16),
+    draw: std::rc::Rc<Vec<Draw>>,
+    selected: Option<String>,
+}
 pub struct Page {
+    #[cfg(feature = "reactive")]
+    width: u32,
+    #[cfg(feature = "reactive")]
+    draw: std::rc::Rc<Vec<Draw>>,
+    #[cfg(not(feature = "reactive"))]
     draw: Vec<Draw>,
     height: f32,
     bg: u32,
@@ -294,6 +320,8 @@ fn build(
     if let Some(v) = n.css("height").strip_suffix("vh") {
         s.size.height = length(h * number(v) / 100.);
     }
+    #[cfg(feature = "reactive")]
+    let mut repeats = Vec::new();
     let mut children = Vec::new();
     let mut runs = Runs::default();
     if n.tag() == "img"
@@ -302,6 +330,7 @@ fn build(
         runs.push(n, alt);
     }
     if n.tag() == "input"
+        && view.value(n).is_none()
         && n.attr("type") != Some("password")
         && let Some(label) = n.attr("value").or_else(|| n.attr("placeholder"))
     {
@@ -315,6 +344,11 @@ fn build(
         ));
     }
     if let Some(value) = view.value(n) {
+        let value = if n.tag() == "input" && value.is_empty() {
+            n.attr("placeholder").unwrap_or("")
+        } else {
+            value
+        };
         runs.push(n, value);
     } else {
         for child in view.children(n) {
@@ -324,6 +358,12 @@ fn build(
             }
             if !runs.text.is_empty() {
                 children.push(text_leaf(tree, g, n, std::mem::take(&mut runs))?);
+            }
+            #[cfg(feature = "reactive")]
+            if n.row.is_none()
+                && let Some((slot, 0)) = child.row
+            {
+                repeats.push((slot, child.index, children.len()));
             }
             children.push(build(view, child, tree, g, h, depth + 1)?);
         }
@@ -337,7 +377,8 @@ fn build(
                 && slot != u16::MAX
                 && n.row.is_none()
                 && view.value(n).is_some()
-                && !matches!(n.tag(), "input" | "img")
+                && n.tag() != "img"
+                && !view.value(n).unwrap().trim().is_empty()
             {
                 view.state.leaves.borrow_mut().push((slot, n.index, leaf));
             }
@@ -360,6 +401,12 @@ fn build(
     let selected = selected && !view.state.active();
     let paint = Paint {
         id: id.map(str::to_string),
+        #[cfg(feature = "reactive")]
+        input: if view.state.record(n)[4] & 4 != 0 {
+            view.state.record(n)[0]
+        } else {
+            0
+        },
         #[cfg(feature = "reactive")]
         action: (view.state.record(n)[3], n.row.map(|(_, i)| i)),
         #[cfg(feature = "reactive")]
@@ -388,6 +435,17 @@ fn build(
     };
     let key = tree.new_with_children(s, &children).unwrap();
     tree.set_node_context(key, Some(paint)).unwrap();
+    #[cfg(feature = "reactive")]
+    for (slot, index, start) in repeats {
+        view.state.groups.borrow_mut().push(Group {
+            slot,
+            index,
+            start,
+            parent: key,
+            depth: depth + 1,
+            rows: view.state.rows(slot).to_vec(),
+        });
+    }
     Ok(key)
 }
 
@@ -419,7 +477,7 @@ fn flatten(
         }
     }
     #[cfg(feature = "reactive")]
-    let clickable = paint.action.0 != 0;
+    let clickable = paint.action.0 != 0 || paint.input != 0;
     #[cfg(not(feature = "reactive"))]
     let clickable = false;
     if clickable
@@ -429,7 +487,11 @@ fn flatten(
         || paint.stroke.is_some()
         || paint.bottom.is_some()
     {
-        page.draw.push(Draw { bounds: b, paint });
+        #[cfg(feature = "reactive")]
+        let draws = std::rc::Rc::get_mut(&mut page.draw).unwrap();
+        #[cfg(not(feature = "reactive"))]
+        let draws = &mut page.draw;
+        draws.push(Draw { bounds: b, paint });
     }
     // Only contexts change during traversal. Read each child directly.
     for i in 0..tree.child_count(key) {
@@ -456,7 +518,9 @@ impl Application for Viewer {
             bg: background(html)
                 .or_else(|| background(body))
                 .unwrap_or(0xffffff),
-            draw: Vec::new(),
+            #[cfg(feature = "reactive")]
+            width: w,
+            draw: Default::default(),
         };
         #[cfg(feature = "reactive")]
         if !self.state.visible(html) || !self.state.visible(body) {
@@ -484,7 +548,7 @@ impl Application for Viewer {
         let mut previous = None;
         #[cfg(feature = "reactive")]
         if let Some(mut cache) = retained
-            && self.patch(&mut cache.tree, g, html)?
+            && self.patch(&mut cache.tree, g, html, h)?
         {
             previous = Some((cache.tree, cache.root));
         }
@@ -495,6 +559,8 @@ impl Application for Viewer {
         } else {
             #[cfg(feature = "reactive")]
             self.state.leaves.borrow_mut().clear();
+            #[cfg(feature = "reactive")]
+            self.state.groups.borrow_mut().clear();
             let mut tree = TaffyTree::with_capacity(capacity);
             let key = build(self, body, &mut tree, g, h, 0)?;
             let root = tree
@@ -564,21 +630,115 @@ impl Application for Viewer {
         self.scroll = (self.scroll - dy).clamp(0., (page.height - h).max(0.));
     }
     fn paint(&self, g: &Graphics, page: &Page, h: f32) -> Result<()> {
+        #[cfg(feature = "reactive")]
+        self.draw_dirty(g, page, h, None);
+        #[cfg(not(feature = "reactive"))]
         self.draw(g, page, h);
         g.end()
     }
 }
 impl Viewer {
+    #[cfg(feature = "reactive")]
+    fn reconcile(
+        &self,
+        tree: &mut TaffyTree<Paint>,
+        g: &Graphics,
+        html: Element,
+        h: f32,
+        slot: u16,
+    ) -> Result<bool> {
+        use std::collections::{BTreeMap, BTreeSet};
+        fn reindex(tree: &mut TaffyTree<Paint>, node: NodeId, row: usize) {
+            if let Some(p) = tree.get_node_context_mut(node)
+                && p.action.1.is_some()
+            {
+                p.action.1 = Some(row);
+            }
+            for i in 0..tree.child_count(node) {
+                reindex(tree, tree.get_child_id(node, i), row);
+            }
+        }
+        fn remove(tree: &mut TaffyTree<Paint>, node: NodeId) {
+            while tree.child_count(node) > 0 {
+                remove(tree, tree.get_child_id(node, 0));
+            }
+            tree.remove(node).unwrap();
+        }
+        let rows = self.state.rows(slot);
+        let mut groups = self.state.groups.borrow_mut();
+        if groups.iter().filter(|group| group.slot == slot).count() != self.state.list_uses(slot)
+            || rows.iter().map(|row| &row.0).collect::<BTreeSet<_>>().len() != rows.len()
+        {
+            return Ok(false);
+        }
+        for k in 0..groups.len() {
+            let group = &groups[k];
+            if group.slot != slot {
+                continue;
+            }
+            let (parent, start, len) = (group.parent, group.start, group.rows.len());
+            let mut children = tree.children(parent).unwrap();
+            let mut old: BTreeMap<_, _> = group
+                .rows
+                .iter()
+                .zip(&children[start..start + len])
+                .map(|((key, label), &node)| (key, (label, node)))
+                .collect();
+            if old.len() != len {
+                return Ok(false);
+            }
+            let mut next = Vec::with_capacity(rows.len());
+            for (i, (key, label)) in rows.iter().enumerate() {
+                if let Some(&(prior, node)) = old.get(key)
+                    && prior == label
+                {
+                    old.remove(key);
+                    reindex(tree, node, i);
+                    next.push(node);
+                } else {
+                    let mut template = html.at(group.index);
+                    template.row = Some((slot, i));
+                    next.push(build(self, template, tree, g, h, group.depth)?);
+                }
+            }
+            for (_, node) in old.into_values() {
+                remove(tree, node);
+            }
+            children.splice(start..start + len, next);
+            tree.set_children(parent, &children).unwrap();
+            groups[k].rows = rows.to_vec();
+            for (j, other) in groups.iter_mut().enumerate() {
+                if other.parent == parent
+                    && (other.start > start || (other.start == start && j > k))
+                {
+                    other.start = other.start - len + rows.len();
+                }
+            }
+        }
+        Ok(true)
+    }
     // Only replace changed DirectWrite layouts. Taffy propagates dirtiness up
     // the affected paths and keeps cached measurements of unaffected siblings.
     #[cfg(feature = "reactive")]
-    fn patch(&self, tree: &mut TaffyTree<Paint>, g: &Graphics, html: Element) -> Result<bool> {
+    fn patch(
+        &self,
+        tree: &mut TaffyTree<Paint>,
+        g: &Graphics,
+        html: Element,
+        h: f32,
+    ) -> Result<bool> {
         let leaves = self.state.leaves.borrow();
         for (slot, dirty) in self.state.dirty.iter().enumerate() {
             if !dirty.get() {
                 continue;
             }
             let slot = slot as u16;
+            if self.state.uses(slot) == 0 {
+                if !self.reconcile(tree, g, html, h, slot)? {
+                    return Ok(false);
+                }
+                continue;
+            }
             let mut patched = 0;
             for &(_, index, key) in leaves.iter().filter(|item| item.0 == slot) {
                 let n = html.at(index);
@@ -596,6 +756,19 @@ impl Viewer {
             }
         }
         Ok(true)
+    }
+    #[cfg(feature = "reactive")]
+    pub fn focus_at(&mut self, page: &Page, x: f32, y: f32) {
+        self.state.focus = page
+            .draw
+            .iter()
+            .rev()
+            .find(|d| d.paint.input != 0 && d.bounds.contains((x, y + self.scroll)))
+            .map_or(0, |d| d.paint.input);
+    }
+    #[cfg(feature = "reactive")]
+    pub fn focused(&self) -> u16 {
+        self.state.focus
     }
     #[cfg(feature = "reactive")]
     pub fn event(&self, page: &Page, x: f32, y: f32) -> Option<super::Click> {
@@ -633,13 +806,105 @@ impl Viewer {
     }
     pub fn draw(&self, g: &Graphics, page: &Page, h: f32) {
         g.begin(page.bg);
-        for draw in &page.draw {
+        self.draw_content(g, page, h, None);
+    }
+    #[cfg(feature = "reactive")]
+    pub fn invalidate(&self) {
+        self.previous.take();
+    }
+    /// Include the bounds of any changed custom overlays. None returned means full repaint.
+    #[cfg(feature = "reactive")]
+    pub fn draw_dirty(
+        &self,
+        g: &Graphics,
+        page: &Page,
+        h: f32,
+        mut damage: Option<Box2>,
+    ) -> Option<Box2> {
+        if !g.retained || !self.state.active() {
+            self.draw(g, page, h);
+            return None;
+        }
+        let key = (
+            g.generation,
+            g.frame.get(),
+            page.width,
+            h,
+            self.scroll,
+            page.bg,
+            self.state.focus,
+        );
+        let mut next = key;
+        next.1 = next.1.wrapping_add(1);
+        let old = self.previous.replace(Some(Frame {
+            key: next,
+            draw: page.draw.clone(),
+            selected: self.selected.clone(),
+        }));
+        let Some(old) = old.filter(|prev| prev.key == key && prev.draw.len() == page.draw.len())
+        else {
+            self.draw(g, page, h);
+            return None;
+        };
+        for (a, b) in old.draw.iter().zip(page.draw.iter()) {
+            if a.bounds != b.bounds {
+                self.draw(g, page, h);
+                return None;
+            }
+            if a.paint != b.paint
+                || (old.selected != self.selected
+                    && b.paint.id.is_some()
+                    && (old.selected == b.paint.id || self.selected == b.paint.id))
+            {
+                let mut area = b.bounds;
+                // A thick border or an overhanging glyph may extend beyond its CSS box.
+                // Use the full reference renderer when the clip margin is insufficient.
+                for paint in [&a.paint, &b.paint] {
+                    if paint.line > 6.
+                        || paint.text.as_ref().is_some_and(|layout| {
+                            let Ok(over) = (unsafe { layout.GetOverhangMetrics() }) else {
+                                return true;
+                            };
+                            [over.top, over.bottom, over.left, over.right]
+                                .iter()
+                                .any(|&v| v > 3.)
+                        })
+                    {
+                        self.draw(g, page, h);
+                        return None;
+                    }
+                }
+                area.y -= self.scroll;
+                damage = Some(damage.map_or(area, |d| d.union(area)));
+            }
+        }
+        let clip = damage
+            .map(|b| {
+                Box2::new(
+                    b.x.floor() - 4.,
+                    b.y.floor() - 4.,
+                    b.w.ceil() + 9.,
+                    b.h.ceil() + 9.,
+                )
+            })
+            .unwrap_or_default();
+        g.begin_region(page.bg, clip);
+        if damage.is_some() {
+            self.draw_content(g, page, h, Some(clip));
+        }
+        Some(clip)
+    }
+    fn draw_content(&self, g: &Graphics, page: &Page, h: f32, clip: Option<Box2>) {
+        for draw in page.draw.iter() {
             let mut b = draw.bounds;
             b.y -= self.scroll;
             if b.y > h || b.y + b.h < 0. {
                 continue;
             }
             let p = &draw.paint;
+            if p.text.is_none() && p.line <= 1. && clip.is_some_and(|clip| !clip.intersects(b)) {
+                continue;
+            }
             if let Some(text) = &p.text {
                 g.draw_paragraph(b.x, b.y, text);
                 continue;
@@ -650,6 +915,11 @@ impl Viewer {
                 Some((f, s)) if p.id == self.selected => (f.or(fill), s),
                 _ => (fill, stroke),
             };
+            #[cfg(feature = "reactive")]
+            if p.input != 0 && p.input == self.state.focus {
+                g.panel(b, p.radius, fill, Some(0x148064), 1.);
+                continue;
+            }
             g.panel(b, p.radius, fill, stroke, p.line);
             if let Some((size, c)) = p.bottom {
                 g.rect(Box2::new(b.x, b.y + b.h - size, b.w, size), 0., c, None);

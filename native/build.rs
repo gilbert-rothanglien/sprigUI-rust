@@ -18,6 +18,22 @@ fn main() {
         );
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if env::var_os("CARGO_FEATURE_PROBE").is_some()
+        && env::var_os("CARGO_FEATURE_REACTIVE").is_some()
+    {
+        let (queue, inputs) =
+            sprig_compiler::compile_file("examples/queue/index.html".as_ref()).unwrap();
+        for path in inputs {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        fs::write(out.join("queue.rs"), queue.reactive_rust().unwrap()).unwrap();
+        let (fixture, files) =
+            sprig_compiler::compile_file("tests/milestone.html".as_ref()).unwrap();
+        for path in files {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        fs::write(out.join("milestone.rs"), fixture.reactive_rust().unwrap()).unwrap();
+    }
     fs::write(out.join("dom.rs"), image.rust()).unwrap();
     println!("cargo:rerun-if-env-changed=SPRIG_HTML");
     let path = env::var_os("SPRIG_HTML")

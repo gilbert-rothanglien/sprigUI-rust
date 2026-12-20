@@ -59,6 +59,7 @@ pub fn compare<A: Application>(create: impl Fn() -> A) {
         );
         assert!(!hwnd.is_null());
         let make = |use_hwnd| Window {
+            surrogate: None,
             viewer: create(),
             graphics: None,
             bitmap: None,

@@ -35,6 +35,12 @@ opt-level="z"
 [profile.release.package.sprig-convert]
 opt-level="z"
 
+[profile.release.package.usvg]
+opt-level="z"
+
+[profile.release.package.rfd]
+opt-level="z"
+
 [dev-dependencies]
 sprig-native={path="../native",default-features=false,features=["probe"]}
 windows={version="0.62.2",features=["Win32_System_Com"]}

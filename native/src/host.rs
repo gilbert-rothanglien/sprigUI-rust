@@ -11,6 +11,14 @@ pub trait Application: 'static {
     }
     fn attach(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
     fn update(&mut self) {}
+    fn character(&mut self, _c: char) -> bool {
+        false
+    }
+    fn focus_at(&mut self, _page: &Self::Page, _x: f32, _y: f32) {}
+    /// Runs before drawing, coalescing mutations across input and worker callbacks.
+    fn sync(&mut self) -> bool {
+        false
+    }
     fn relayout_on_update(&self) -> bool {
         true
     }
@@ -108,6 +116,24 @@ pub fn run<A: Application>(
                     app.release();
                     window.request_redraw();
                 }
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state == ElementState::Pressed =>
+                {
+                    if let Some(text) = event.text {
+                        for c in text.chars() {
+                            if app.character(c) {
+                                window.request_redraw();
+                            }
+                        }
+                    }
+                }
+                WindowEvent::ReceivedImeText(text) => {
+                    for c in text.chars() {
+                        if app.character(c) {
+                            window.request_redraw();
+                        }
+                    }
+                }
                 WindowEvent::CursorMoved { position, .. } => {
                     let p = position.to_logical::<f32>(scale);
                     mouse = (p.x, p.y);
@@ -122,6 +148,7 @@ pub fn run<A: Application>(
                 } => {
                     if state == ElementState::Pressed {
                         if let Some(p) = &page {
+                            app.focus_at(p, mouse.0, mouse.1);
                             app.click(p, mouse.0, mouse.1);
                             if app.relayout_on_click() {
                                 page = None;
@@ -152,6 +179,9 @@ pub fn run<A: Application>(
                         surface = Some(Graphics::new(window.hwnd(), size.width, size.height)?);
                     }
                     let g = surface.as_ref().unwrap();
+                    if app.sync() {
+                        page = None;
+                    }
                     if page.is_none() {
                         g.resize(size.width, size.height, 96. * scale as f32)?;
                         let p = app.layout(g, logical.width.round() as u32, h)?;

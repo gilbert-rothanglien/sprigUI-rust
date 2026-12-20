@@ -239,6 +239,11 @@ impl Converter {
             });
     }
     fn select(&mut self, i: usize) {
+        // A clip crossing a scaled preview can change Direct2D interpolation.
+        // Format changes span both columns, so repaint the entire frame.
+        if self.selected != i {
+            self.ui.invalidate();
+        }
         self.selected = i;
         let (ext, hint) = OUTPUTS[i];
         self.ui.selected = Some(ext.to_owned());
@@ -530,6 +535,7 @@ impl Application for Converter {
                             "Ready to convert."
                         },
                     );
+                    self.ui.invalidate();
                     self.source = Some(preview);
                     self.request_estimate();
                 }
@@ -616,10 +622,15 @@ impl Application for Converter {
         sprig_click!(self, page, x, y);
     }
     fn paint(&self, g: &Graphics, page: &Page, h: f32) -> WinResult<()> {
-        self.ui.draw(g, page, h);
+        // Custom control pixels can change without changing the HTML layout.
+        let overlays = ["compress", "quality", "dpi", "scale", "specs"]
+            .iter()
+            .filter_map(|id| self.ui.bounds(page, id))
+            .reduce(Box2::union);
+        let clip = self.ui.draw_dirty(g, page, h, overlays);
         let ext = self.current_ext();
         let opts = self.options;
-        let visible = |b: Box2| b.y < h && b.y + b.h > 0.;
+        let visible = |b: Box2| b.y < h && b.y + b.h > 0. && clip.is_none_or(|c| c.intersects(b));
         if let Some(b) = self.ui.bounds(page, "compress")
             && visible(b)
         {

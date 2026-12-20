@@ -160,7 +160,8 @@ pub fn compile_file(path: &std::path::Path) -> std::io::Result<(Image, Vec<std::
         .ok_or_else(|| io::Error::other("expected an HTML file"))?;
     let mut inputs = vec![path.clone()];
     let mut error = None;
-    let image = compile_with(&fs::read_to_string(&path)?, |href| {
+    let html = crate::components::expand(&fs::read_to_string(&path)?, base, &mut inputs)?;
+    let image = compile_with(&html, |href| {
         let load = || -> io::Result<_> {
             let relative = std::path::Path::new(href);
             if relative.components().any(|part| {

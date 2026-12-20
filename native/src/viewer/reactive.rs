@@ -28,6 +28,7 @@ enum Value {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub focus: u16,
     plan: &'static [[u16; 5]],
     uses: &'static [u16],
     values: Vec<Value>,
@@ -35,6 +36,7 @@ pub(super) struct State {
     pub rebuild: Cell<bool>,
     // A slot can feed several text leaves. Missing or inline leaves need a rebuild.
     pub leaves: RefCell<Vec<(u16, usize, NodeId)>>,
+    pub groups: RefCell<Vec<super::render::Group>>,
     pub cache: RefCell<Option<super::render::Cache>>,
 }
 impl State {
@@ -44,10 +46,13 @@ impl State {
     pub fn active(&self) -> bool {
         !self.plan.is_empty()
     }
+    pub fn list_uses(&self, id: u16) -> usize {
+        self.plan.iter().filter(|r| r[2] == id).count()
+    }
     pub fn uses(&self, id: u16) -> usize {
         self.uses[id as usize] as usize
     }
-    fn rows(&self, id: u16) -> &[(String, String)] {
+    pub fn rows(&self, id: u16) -> &[(String, String)] {
         match self.values.get(id as usize) {
             Some(Value::Rows(items)) => items,
             _ => &[],
@@ -113,6 +118,20 @@ impl Viewer {
         ui.state.dirty.resize_with(uses.len(), Cell::default);
         ui
     }
+    // Generated model synchronization borrows unchanged fields. No clones on clean frames.
+    pub fn sync_text(&mut self, id: Text, value: &str) {
+        if !matches!(&self.state.values[id.0 as usize],Value::Label(old) if old==value) {
+            self.set_text(id, value);
+        }
+    }
+    pub fn sync_flag(&mut self, id: Flag, value: &bool) {
+        self.show(id, *value)
+    }
+    pub fn sync_list(&mut self, id: List, value: &[(String, String)]) {
+        if self.state.rows(id.0) != value {
+            self.set_list(id, value.to_vec());
+        }
+    }
     pub fn set_text(&mut self, id: Text, value: impl Into<String>) {
         self.state.change(id.0, Value::Label(value.into()), false);
     }
@@ -120,9 +139,21 @@ impl Viewer {
         self.state.change(id.0, Value::Show(visible), true);
     }
     pub fn set_list(&mut self, id: List, rows: Vec<(String, String)>) {
-        self.state.change(id.0, Value::Rows(rows), true);
+        self.state.change(id.0, Value::Rows(rows), false);
     }
     pub fn needs_layout(&self) -> bool {
         self.state.dirty.iter().any(Cell::get)
+    }
+}
+
+/// Single-line editing at the end of a UTF-8 string.
+pub fn edit_text(text: &mut String, c: char) -> bool {
+    match c {
+        '\u{8}' => text.pop().is_some(),
+        c if !c.is_control() => {
+            text.push(c);
+            true
+        }
+        _ => false,
     }
 }

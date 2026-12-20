@@ -94,6 +94,9 @@ fn slider_layout_equivalence() {
                 app.click(&pages[k], x, b.y + b.h / 2.);
                 assert!(app.drag.is_some());
                 assert!(!app.relayout_on_click());
+                if k == 0 {
+                    app.ui.invalidate();
+                }
                 if k == 0 || app.relayout_on_click() {
                     pages[k] = app.layout(&g, 1040, 700.).unwrap();
                 }

@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Box2 {
     pub x: f32,
     pub y: f32,
@@ -8,6 +8,19 @@ pub struct Box2 {
 impl Box2 {
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
+    }
+    pub fn union(self, b: Self) -> Self {
+        let x = self.x.min(b.x);
+        let y = self.y.min(b.y);
+        Self::new(
+            x,
+            y,
+            (self.x + self.w).max(b.x + b.w) - x,
+            (self.y + self.h).max(b.y + b.h) - y,
+        )
+    }
+    pub fn intersects(self, b: Self) -> bool {
+        self.x < b.x + b.w && self.x + self.w > b.x && self.y < b.y + b.h && self.y + self.h > b.y
     }
     pub fn contains(self, (x, y): (f32, f32)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
@@ -41,6 +54,12 @@ fn color(c: u32, a: f32) -> D2D1_COLOR_F {
 pub struct Graphics {
     #[cfg(feature = "reactive")]
     pub(crate) generation: usize,
+    #[cfg(feature = "reactive")]
+    pub(crate) frame: std::cell::Cell<u64>,
+    #[cfg(feature = "reactive")]
+    pub(crate) retained: bool,
+    #[cfg(feature = "reactive")]
+    clipped: std::cell::Cell<bool>,
     factory: ID2D1Factory,
     surface: ID2D1RenderTarget,
     ink: ID2D1SolidColorBrush,
@@ -123,17 +142,24 @@ impl Graphics {
                 },
             )?;
             let surface: ID2D1RenderTarget = surface.into();
-            Self::assemble(factory, write, surface)
+            Self::assemble(factory, write, surface, false)
         }
     }
     fn assemble(
         factory: ID2D1Factory,
         write: IDWriteFactory,
         surface: ID2D1RenderTarget,
+        _retained: bool,
     ) -> Result<Self> {
         unsafe {
             let ink = surface.CreateSolidColorBrush(&color(0, 1.), None)?;
             Ok(Self {
+                #[cfg(feature = "reactive")]
+                retained: _retained,
+                #[cfg(feature = "reactive")]
+                frame: Default::default(),
+                #[cfg(feature = "reactive")]
+                clipped: Default::default(),
                 #[cfg(feature = "reactive")]
                 generation: {
                     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -153,6 +179,14 @@ impl Graphics {
     }
     pub fn resize(&self, width: u32, height: u32, dpi: f32) -> Result<()> {
         unsafe {
+            #[cfg(feature = "reactive")]
+            {
+                let (mut x, mut y) = (0., 0.);
+                self.surface.GetDpi(&mut x, &mut y);
+                if x != dpi || y != dpi {
+                    self.frame.set(self.frame.get().wrapping_add(1));
+                }
+            }
             self.surface.SetDpi(dpi, dpi);
             let current = self.surface.GetPixelSize();
             if current.width == width && current.height == height {
@@ -162,6 +196,23 @@ impl Graphics {
             target.Resize(&D2D_SIZE_U { width, height })
         }
     }
+    #[cfg(feature = "reactive")]
+    pub(crate) fn begin_region(&self, bg: u32, b: Box2) {
+        unsafe {
+            self.surface.BeginDraw();
+            self.surface.PushAxisAlignedClip(
+                &D2D_RECT_F {
+                    left: b.x,
+                    top: b.y,
+                    right: b.x + b.w,
+                    bottom: b.y + b.h,
+                },
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
+            self.clipped.set(true);
+            self.surface.Clear(Some(&color(bg, 1.)));
+        }
+    }
     pub fn begin(&self, bg: u32) {
         unsafe {
             self.surface.BeginDraw();
@@ -169,6 +220,15 @@ impl Graphics {
         }
     }
     pub fn end(&self) -> Result<()> {
+        #[cfg(feature = "reactive")]
+        {
+            if self.clipped.replace(false) {
+                unsafe {
+                    self.surface.PopAxisAlignedClip();
+                }
+            }
+            self.frame.set(self.frame.get().wrapping_add(1));
+        }
         unsafe { self.surface.EndDraw(None, None) }
     }
     fn brush(&self, c: u32) -> &ID2D1SolidColorBrush {
@@ -515,6 +575,7 @@ impl Graphics {
                     factory,
                     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                     surface,
+                    true,
                 )?,
                 bitmap,
             ))

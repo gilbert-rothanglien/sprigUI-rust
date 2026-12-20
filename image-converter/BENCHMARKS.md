@@ -1,5 +1,7 @@
 # Sprig Convert benchmarks
 
+The [latest paired results](../native/bench/state/README.md) cover model synchronization, list updates, reusable fragments, slider controls and retained rendering. The measurements below document earlier releases.
+
 ## Reactive converter
 
 The final build uses `opt-level="z"` for Sprig Convert and Sprig Native. Codec dependencies keep their existing settings. The [startup measurements](bench/reactive.csv) passed the unchanged size, memory and startup checks. Seven paired warm launches produced these medians.

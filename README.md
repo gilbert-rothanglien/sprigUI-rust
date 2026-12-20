@@ -34,6 +34,14 @@ The default viewer opens **Field Notes**, the bundled journal. Resize the window
 
 This is a prototype with a [documented subset of HTML and CSS](native/README.md#rendering). It supports block, flex and grid layouts. It does not execute scripts or implement browser DOM APIs. Use trusted input.
 
+## Try the reactive reading queue
+
+```powershell
+cargo run --locked --no-default-features --features reactive,probe --example queue
+```
+
+[Sprig Queue](native/examples/queue.rs) uses a generated Rust state model, single-line two-way input, reusable HTML fragments and keyed rows. Type a title, add it, reverse the list or click a row to remove it. See the [interactive guide](docs/interactive.md) and [per-stage measurements](native/bench/state/README.md).
+
 ## Build your own interface
 
 Start with the [interactive guide](docs/interactive.md) and the [image converter](image-converter/README.md). Edit [the converter HTML](image-converter/ui/index.html) and [stylesheet](image-converter/ui/style.css), then rebuild. The [Rust application](image-converter/src/main.rs) handles controls, rendering the preview, and dispatching codec work.
