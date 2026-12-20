@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use crate::viewer::Viewer;
 use windows_sys::Win32::Graphics::Gdi::*;
 
 fn pixels(hwnd: HWND, w: i32, h: i32) -> Vec<u32> {
@@ -34,6 +36,11 @@ fn pixels(hwnd: HWND, w: i32, h: i32) -> Vec<u32> {
 #[test]
 #[ignore = "opens a temporary test window on an interactive Windows desktop"]
 fn compare_window_pixels() {
+    compare(|| Viewer::new(Default::default()));
+}
+
+/// Compare the original HWND target and mapped presentation with identical application state.
+pub fn compare<A: Application>(create: impl Fn() -> A) {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hwnd = CreateWindowExW(
@@ -52,7 +59,7 @@ fn compare_window_pixels() {
         );
         assert!(!hwnd.is_null());
         let make = |use_hwnd| Window {
-            viewer: Viewer::new(Default::default()),
+            viewer: create(),
             graphics: None,
             bitmap: None,
             use_hwnd,
@@ -77,7 +84,7 @@ fn compare_window_pixels() {
             UpdateWindow(hwnd);
             let dc = GetDC(hwnd);
             for delta in [100000., -240., -100000.] {
-                let draw = |s: &mut Window| {
+                let draw = |s: &mut Window<A>| {
                     if let Some(p) = &s.page {
                         s.viewer.scroll_by(p, 700. * 96. / dpi as f32, delta);
                     }

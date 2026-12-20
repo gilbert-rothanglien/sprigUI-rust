@@ -1,14 +1,12 @@
-//! Single-window host for the static document viewer only. Interactive
-//! applications continue to use host::run, including its user event proxy.
-use sprig_native::{
-    graphics::Graphics,
-    host::Application,
-    viewer::{Page, Viewer},
-};
+//! A single Win32 window for applications with embedded tables.
+//! Rendering and input stay on the UI thread. Workers post wakeups only.
+use crate::{graphics::Graphics, host::Application};
 use std::{
     cell::RefCell,
     io,
+    os::windows::ffi::OsStringExt,
     ptr::{null, null_mut},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 use windows_sys::{
@@ -16,27 +14,50 @@ use windows_sys::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, UpdateWindow},
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{
+            HiDpi::*,
+            Input::KeyboardAndMouse::*,
+            Shell::{DragAcceptFiles, DragFinish, DragQueryFileW},
+            WindowsAndMessaging::*,
+        },
     },
     core::w,
 };
 
-struct Window {
-    viewer: Viewer,
+struct Window<A: Application> {
+    viewer: A,
     graphics: Option<Graphics>,
     bitmap: Option<windows::Win32::Graphics::Imaging::IWICBitmap>,
     use_hwnd: bool,
-    page: Option<Page>,
+    page: Option<A::Page>,
     size: (u32, u32, u32),
     measure: Option<Instant>,
     failed: bool,
 }
 
 thread_local! {
-    static STATE:RefCell<Option<Window>>=const { RefCell::new(None) };
+    static STATE:RefCell<Option<Box<dyn std::any::Any>>>=const { RefCell::new(None) };
+static DEFERRED:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
+
 }
 
-impl Window {
+const WAKE: u32 = WM_APP + 1;
+
+fn with_window<A: Application>(f: impl FnOnce(&mut Window<A>)) {
+    STATE.with(|cell| {
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return;
+        };
+        if let Some(window) = state
+            .as_deref_mut()
+            .and_then(|s| s.downcast_mut::<Window<A>>())
+        {
+            f(window);
+        }
+    });
+}
+
+impl<A: Application> Window<A> {
     fn paint(
         &mut self,
         hwnd: HWND,
@@ -133,7 +154,12 @@ fn outer_size(width: i32, height: i32, dpi: u32) -> (i32, i32) {
 // All callbacks run on the creating thread. The system owns message pointers
 // for the duration of the corresponding callback. Avoid borrowing state across
 // calls to DefWindowProc or SetWindowPos, which may dispatch nested messages.
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe extern "system" fn procedure<A: Application>(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
     unsafe {
         match msg {
             WM_GETMINMAXINFO => {
@@ -156,19 +182,77 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 InvalidateRect(hwnd, null(), 0);
             }
             WM_SIZE => {
+                with_window::<A>(|s| s.viewer.release());
                 InvalidateRect(hwnd, null(), 0);
             }
             WM_MOUSEWHEEL => {
-                STATE.with(|cell| {
-                    if let Ok(mut state) = cell.try_borrow_mut()
-                        && let Some(s) = state.as_mut()
-                        && let Some(page) = &s.page
-                    {
+                with_window::<A>(|s| {
+                    if let Some(page) = &s.page {
                         let dy = (wp >> 16) as i16 as f32 * 48. / 120.;
                         s.viewer
                             .scroll_by(page, s.size.1 as f32 * 96. / s.size.2 as f32, dy);
                     }
                 });
+                InvalidateRect(hwnd, null(), 0);
+            }
+            WAKE => {
+                // Native file dialogs pump a nested message loop while click holds
+                // the app. Deliver completions once that borrow has ended.
+                DEFERRED.set(true);
+                with_window::<A>(|s| {
+                    DEFERRED.set(false);
+                    s.viewer.update();
+                    s.page = None;
+                    InvalidateRect(hwnd, null(), 0);
+                });
+            }
+            WM_LBUTTONDOWN | WM_MOUSEMOVE => {
+                let scale = GetDpiForWindow(hwnd) as f32 / 96.;
+                let x = lp as i16 as f32 / scale;
+                let y = (lp >> 16) as i16 as f32 / scale;
+                with_window::<A>(|s| {
+                    if msg == WM_LBUTTONDOWN {
+                        if let Some(page) = &s.page {
+                            SetCapture(hwnd);
+                            s.viewer.click(page, x, y);
+                            if GetCapture() != hwnd {
+                                s.viewer.release();
+                            }
+                            if s.viewer.relayout_on_click() {
+                                s.page = None;
+                            }
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                    } else if s.viewer.slide(x) {
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+                if DEFERRED.replace(false) {
+                    PostMessageW(hwnd, WAKE, 0, 0);
+                }
+            }
+            WM_CAPTURECHANGED | WM_KILLFOCUS | WM_LBUTTONUP | WM_CANCELMODE => {
+                if GetCapture() == hwnd && msg != WM_CAPTURECHANGED {
+                    ReleaseCapture();
+                } else {
+                    with_window::<A>(|s| s.viewer.release());
+                }
+            }
+            WM_DROPFILES => {
+                let handle = wp as *mut std::ffi::c_void;
+                for index in 0..DragQueryFileW(handle, u32::MAX, null_mut(), 0) {
+                    let n = DragQueryFileW(handle, index, null_mut(), 0);
+                    let mut buf = vec![0; n as usize + 1];
+                    let len = DragQueryFileW(handle, index, buf.as_mut_ptr(), n + 1);
+                    if len > 0 {
+                        let path = std::ffi::OsString::from_wide(&buf[..len as usize]);
+                        with_window::<A>(|s| {
+                            s.viewer.file_dropped(path.into());
+                            s.page = None;
+                        });
+                    }
+                }
+                DragFinish(handle);
                 InvalidateRect(hwnd, null(), 0);
             }
             WM_PAINT => {
@@ -180,11 +264,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     && r.right > 0
                     && r.bottom > 0
                 {
-                    STATE.with(|cell| {
-                        let Ok(mut state) = cell.try_borrow_mut() else {
-                            return;
-                        };
-                        let Some(s) = state.as_mut() else { return };
+                    with_window::<A>(|s| {
                         match s.paint(
                             hwnd,
                             ps.hdc,
@@ -232,27 +312,30 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
-pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run<A: Application>(
+    mut viewer: A,
+    title: &str,
+    start: Instant,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut width = 1040;
     let mut use_hwnd = false;
     let mut measure = None;
     for arg in std::env::args_os().skip(1) {
         if arg == "--measure" {
             measure = Some(start);
-        } else if arg == "--gpu" {
+        } else if arg == "--gpu" || arg == "--hwnd" {
             use_hwnd = true;
         } else if arg == "--narrow" {
             width = 410;
-        } else if !arg.as_encoded_bytes().starts_with(b"--") {
-            return Err(format!("{} requires the live viewer", arg.to_string_lossy()).into());
         }
     }
     unsafe {
-        // This standalone viewer never edits text. Scope the opt-out to its UI thread.
-        windows_sys::Win32::UI::Input::Ime::ImmDisableIME(0);
+        if !viewer.needs_ime() {
+            windows_sys::Win32::UI::Input::Ime::ImmDisableIME(0);
+        }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = WNDCLASSW {
-            lpfnWndProc: Some(procedure),
+            lpfnWndProc: Some(procedure::<A>),
             hInstance: GetModuleHandleW(null()),
             lpszClassName: w!("SprigEmbedded"),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -262,10 +345,11 @@ pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::err
             return Err(io::Error::last_os_error().into());
         }
         let (w, h) = outer_size(width, 700, GetDpiForSystem());
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
         let hwnd = CreateWindowExW(
             0,
             class.lpszClassName,
-            w!("Sprig Native"),
+            title.as_ptr(),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -279,7 +363,18 @@ pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::err
         if hwnd.is_null() {
             return Err(io::Error::last_os_error().into());
         }
-        STATE.set(Some(Window {
+        if viewer.accepts_file_drops() {
+            DragAcceptFiles(hwnd, 1);
+        }
+        let destination = Arc::new(Mutex::new(Some(hwnd as isize)));
+        let worker = destination.clone();
+        viewer.attach(Arc::new(move || {
+            let guard = worker.lock().unwrap();
+            if let Some(address) = *guard {
+                PostMessageW(address as HWND, WAKE, 0, 0);
+            }
+        }));
+        STATE.set(Some(Box::new(Window {
             viewer,
             graphics: None,
             bitmap: None,
@@ -288,7 +383,7 @@ pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::err
             size: (0, 0, 0),
             measure,
             failed: false,
-        }));
+        })));
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         let mut msg = MSG::default();
@@ -302,6 +397,7 @@ pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::err
                 }
             }
         }
+        *destination.lock().unwrap() = None;
         STATE.set(None);
         if msg.wParam != 0 {
             return Err("Window rendering failed".into());
@@ -310,6 +406,6 @@ pub(super) fn run(viewer: Viewer, start: Instant) -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 #[path = "window_test.rs"]
-mod window_test;
+pub mod window_test;

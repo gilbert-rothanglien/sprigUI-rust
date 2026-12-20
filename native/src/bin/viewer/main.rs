@@ -2,12 +2,15 @@
 use sprig_native::viewer::{Document, Viewer};
 
 #[cfg(not(feature = "live"))]
-mod embedded;
-
-#[cfg(not(feature = "live"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = std::time::Instant::now();
-    embedded::run(Viewer::new(Document::default()), start)
+    if let Some(path) = std::env::args_os()
+        .skip(1)
+        .find(|a| !a.as_encoded_bytes().starts_with(b"--"))
+    {
+        return Err(format!("{} requires the live viewer", path.to_string_lossy()).into());
+    }
+    sprig_native::compact::run(Viewer::new(Document::default()), "Sprig Native", start)
 }
 
 #[cfg(feature = "live")]

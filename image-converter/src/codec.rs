@@ -431,29 +431,49 @@ fn encode_png(img: Img, opts: Options) -> Result<Vec<u8>> {
         Img::ImageLuma16(b) => (
             ColorType::Grayscale,
             BitDepth::Sixteen,
-            b.into_raw().into_iter().flat_map(u16::to_be_bytes).collect(),
+            b.into_raw()
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect(),
         ),
         Img::ImageLumaA16(b) => (
             ColorType::GrayscaleAlpha,
             BitDepth::Sixteen,
-            b.into_raw().into_iter().flat_map(u16::to_be_bytes).collect(),
+            b.into_raw()
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect(),
         ),
         Img::ImageRgb16(b) => (
             ColorType::Rgb,
             BitDepth::Sixteen,
-            b.into_raw().into_iter().flat_map(u16::to_be_bytes).collect(),
+            b.into_raw()
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect(),
         ),
         Img::ImageRgba16(b) => (
             ColorType::Rgba,
             BitDepth::Sixteen,
-            b.into_raw().into_iter().flat_map(u16::to_be_bytes).collect(),
+            b.into_raw()
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect(),
         ),
         other => {
             let other = strip_opaque_alpha(other);
             if other.color().has_alpha() {
-                (ColorType::Rgba, BitDepth::Eight, other.into_rgba8().into_raw())
+                (
+                    ColorType::Rgba,
+                    BitDepth::Eight,
+                    other.into_rgba8().into_raw(),
+                )
             } else {
-                (ColorType::Rgb, BitDepth::Eight, other.into_rgb8().into_raw())
+                (
+                    ColorType::Rgb,
+                    BitDepth::Eight,
+                    other.into_rgb8().into_raw(),
+                )
             }
         }
     };
@@ -593,12 +613,18 @@ pub fn encode_bytes(img: Img, ext: &str, opts: Options) -> Result<Vec<u8>> {
                 Img::ImageRgb8(img.into_rgb8())
             };
             out_img
-                .write_to(&mut Cursor::new(&mut bytes), F::from_extension(ext).unwrap())
+                .write_to(
+                    &mut Cursor::new(&mut bytes),
+                    F::from_extension(ext).unwrap(),
+                )
                 .map_err(error)?;
         }
         _ => {
             Img::ImageRgba8(img.into_rgba8())
-                .write_to(&mut Cursor::new(&mut bytes), F::from_extension(ext).unwrap())
+                .write_to(
+                    &mut Cursor::new(&mut bytes),
+                    F::from_extension(ext).unwrap(),
+                )
                 .map_err(error)?;
         }
     }
@@ -739,13 +765,25 @@ mod tests {
         };
         let low_bytes = export(sample.clone(), &jpg_low, "jpg", low_opts).unwrap();
         let high_bytes = export(sample.clone(), &jpg_high, "jpg", high_opts).unwrap();
-        assert!(low_bytes < high_bytes, "q25 jpg should be smaller than uncompressed/q100 jpg");
+        assert!(
+            low_bytes < high_bytes,
+            "q25 jpg should be smaller than uncompressed/q100 jpg"
+        );
         // Verify JFIF DPI header (density unit = 1 inch, x/y = 300).
         let jpg_data = fs::read(&jpg_low).unwrap();
-        let jfif = jpg_data.windows(5).position(|w| w == b"JFIF\0").expect("JFIF header");
+        let jfif = jpg_data
+            .windows(5)
+            .position(|w| w == b"JFIF\0")
+            .expect("JFIF header");
         assert_eq!(jpg_data[jfif + 7], 1);
-        assert_eq!(u16::from_be_bytes([jpg_data[jfif + 8], jpg_data[jfif + 9]]), 300);
-        assert_eq!(u16::from_be_bytes([jpg_data[jfif + 10], jpg_data[jfif + 11]]), 300);
+        assert_eq!(
+            u16::from_be_bytes([jpg_data[jfif + 8], jpg_data[jfif + 9]]),
+            300
+        );
+        assert_eq!(
+            u16::from_be_bytes([jpg_data[jfif + 10], jpg_data[jfif + 11]]),
+            300
+        );
         // When compress is false, scale 50% is ignored and original dimensions are preserved.
         let uncomp = read(Some(&jpg_high)).unwrap();
         assert_eq!((uncomp.width(), uncomp.height()), (240, 160));
@@ -755,24 +793,47 @@ mod tests {
         let png_raw = dir.path().join("raw.png");
         let cb = export(sample.clone(), &png_comp, "png", low_opts).unwrap();
         let rb = export(sample.clone(), &png_raw, "png", high_opts).unwrap();
-        assert!(cb < rb, "compressed png ({cb}) should be smaller than uncompressed ({rb})");
+        assert!(
+            cb < rb,
+            "compressed png ({cb}) should be smaller than uncompressed ({rb})"
+        );
         let png_data = fs::read(&png_comp).unwrap();
-        let phys = png_data.windows(4).position(|w| w == b"pHYs").expect("pHYs chunk");
+        let phys = png_data
+            .windows(4)
+            .position(|w| w == b"pHYs")
+            .expect("pHYs chunk");
         let expected_ppm = dpi_to_ppm(300);
-        assert_eq!(u32::from_be_bytes(png_data[phys + 4..phys + 8].try_into().unwrap()), expected_ppm);
+        assert_eq!(
+            u32::from_be_bytes(png_data[phys + 4..phys + 8].try_into().unwrap()),
+            expected_ppm
+        );
         assert_eq!(png_data[phys + 12], 1);
         // Compressed PNG should still decode cleanly.
         assert_eq!(read(Some(&png_comp)).unwrap().width(), 240);
 
         // Lossy WebP compresses much smaller than lossless WebP.
-        let webp_lossy = encode_bytes(sample.clone(), "webp", low_opts).unwrap().len();
-        let webp_lossless = encode_bytes(sample.clone(), "webp", high_opts).unwrap().len();
-        assert!(webp_lossy < webp_lossless, "lossy webp ({webp_lossy}) < lossless ({webp_lossless})");
+        let webp_lossy = encode_bytes(sample.clone(), "webp", low_opts)
+            .unwrap()
+            .len();
+        let webp_lossless = encode_bytes(sample.clone(), "webp", high_opts)
+            .unwrap()
+            .len();
+        assert!(
+            webp_lossy < webp_lossless,
+            "lossy webp ({webp_lossy}) < lossless ({webp_lossless})"
+        );
 
         // Deflate TIFF compresses much smaller than uncompressed TIFF.
-        let tif_comp = encode_bytes(sample.clone(), "tiff", low_opts).unwrap().len();
-        let tif_raw = encode_bytes(sample.clone(), "tiff", high_opts).unwrap().len();
-        assert!(tif_comp < tif_raw, "deflate tiff ({tif_comp}) < uncompressed ({tif_raw})");
+        let tif_comp = encode_bytes(sample.clone(), "tiff", low_opts)
+            .unwrap()
+            .len();
+        let tif_raw = encode_bytes(sample.clone(), "tiff", high_opts)
+            .unwrap()
+            .len();
+        assert!(
+            tif_comp < tif_raw,
+            "deflate tiff ({tif_comp}) < uncompressed ({tif_raw})"
+        );
 
         // Scale 50% applies when compress is true.
         let scaled = dir.path().join("scaled.webp");
@@ -795,22 +856,38 @@ mod tests {
         let bmp = dir.path().join("print.bmp");
         export(sample, &bmp, "bmp", low_opts).unwrap();
         let bmp_data = fs::read(&bmp).unwrap();
-        assert_eq!(u32::from_le_bytes(bmp_data[38..42].try_into().unwrap()), expected_ppm);
-        assert_eq!(u32::from_le_bytes(bmp_data[42..46].try_into().unwrap()), expected_ppm);
+        assert_eq!(
+            u32::from_le_bytes(bmp_data[38..42].try_into().unwrap()),
+            expected_ppm
+        );
+        assert_eq!(
+            u32::from_le_bytes(bmp_data[42..46].try_into().unwrap()),
+            expected_ppm
+        );
     }
     #[test]
     #[ignore]
     fn report_dusk_sizes() {
         let img = read(None).unwrap();
         let opts = Options::default();
-        println!("Source Dusk.svg: {} B ({}x{}, {:?})", SAMPLE.len(), img.width(), img.height(), img.color());
+        println!(
+            "Source Dusk.svg: {} B ({}x{}, {:?})",
+            SAMPLE.len(),
+            img.width(),
+            img.height(),
+            img.color()
+        );
         let stripped = strip_opaque_alpha(img.clone());
         println!("After strip_opaque_alpha: {:?}", stripped.color());
         for (ext, _) in OUTPUTS {
             let t = std::time::Instant::now();
             let b = encode_bytes(img.clone(), ext, opts).unwrap();
             let ms = t.elapsed().as_millis();
-            println!("{ext:5}: {:>10} B ({:6.1} KB)  in {ms:>4} ms", b.len(), b.len() as f64 / 1024.);
+            println!(
+                "{ext:5}: {:>10} B ({:6.1} KB)  in {ms:>4} ms",
+                b.len(),
+                b.len() as f64 / 1024.
+            );
         }
         for q in [100, 90, 80, 70, 50, 30] {
             let o = Options { quality: q, ..opts };

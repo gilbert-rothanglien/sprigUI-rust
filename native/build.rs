@@ -1,13 +1,13 @@
-#[path = "../bundle.rs"]
+#[path = "bundle.rs"]
 mod bundle;
 use std::{env, fs, path::PathBuf};
 fn read(name: &str) -> String {
-    let path = format!("../ui/{name}");
+    let path = format!("ui/{name}");
     println!("cargo:rerun-if-changed={path}");
     fs::read_to_string(path).unwrap()
 }
 fn main() {
-    println!("cargo:rerun-if-changed=../bundle.rs");
+    println!("cargo:rerun-if-changed=bundle.rs");
     let (html, parts) = bundle::expand(&read("index.html"), read);
     let css = read("style.css").replace("/* sprig:styles */", &parts);
     let image = sprig_compiler::compile(&html.replace("{{css}}", &css));

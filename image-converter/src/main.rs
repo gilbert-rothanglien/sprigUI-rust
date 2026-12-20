@@ -3,7 +3,7 @@ mod codec;
 use codec::{OUTPUTS, Options, Preview};
 use sprig_native::{
     graphics::{Box2, Graphics},
-    host::{self, Application},
+    host::Application,
     viewer::{Document, Page, Tables, Viewer},
 };
 use std::{
@@ -518,7 +518,8 @@ impl Application for Converter {
         self.open(Some(p));
     }
     fn relayout_on_click(&self) -> bool {
-        true
+        // Sliders are painted over fixed CSS boxes. Their values never alter the DOM.
+        self.drag.is_none()
     }
     fn layout(&self, g: &Graphics, w: u32, h: f32) -> WinResult<Page> {
         self.ui.layout(g, w, h)
@@ -707,9 +708,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .skip(1)
         .find(|s| !s.to_string_lossy().starts_with("--"))
         .map(PathBuf::from);
-    host::run(
+    sprig_native::compact::run(
         Converter::new(path),
         "Sprig Convert  •  Image converter",
         start,
     )
 }
+
+#[cfg(test)]
+mod ui_tests;

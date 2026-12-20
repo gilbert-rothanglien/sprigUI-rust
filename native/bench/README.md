@@ -13,7 +13,7 @@ node bench/generate.mjs before after
 ./bench/startup.ps1 -Document pages/index.html
 ```
 
-Snapshot names overwrite prior artifacts of that name under target/compare. Use distinct names for intermediate builds. To reproduce the [third milestone](milestone3/README.md), use a disposable project copy and apply `git apply bench/milestone3/baseline.patch` before the first snapshot. Reverse with `git apply -R bench/milestone3/baseline.patch` before building after. For the [second milestone](milestone2/README.md), start from the third milestone baseline and apply bench/milestone2/baseline.patch. For the earlier baseline apply bench/restore-baseline.patch on top of the second milestone baseline. The patch retains the probe and generator example.
+Snapshot names overwrite prior artifacts of that name under target/compare. Use distinct names for intermediate builds. The historical patches below target the layout in commit `49710ad`, before the workspace moved to the repository root. Check out that commit in a disposable clone before using them. To reproduce the [third milestone](milestone3/README.md), use a disposable project copy and apply `git apply bench/milestone3/baseline.patch` before the first snapshot. Reverse with `git apply -R bench/milestone3/baseline.patch` before building after. For the [second milestone](milestone2/README.md), start from the third milestone baseline and apply bench/milestone2/baseline.patch. For the earlier baseline apply bench/restore-baseline.patch on top of the second milestone baseline. The patch retains the probe and generator example.
 
 The embedded probe uses the compiled journal tables with live loading disabled. Run the live comparison first with the same build names. The embedded comparison also verifies both widths against the corresponding live pixel hashes. The normal viewer and its embedded build exclude both probes.
 
@@ -25,6 +25,3 @@ The embedded probe uses the compiled journal tables with live loading disabled. 
 * generate.mjs compares Image::rust on the same documents using six alternating pairs, 31 batches of 64 per process. It rejects time increases above 5%. Sizes are generated source bytes. The unit test checks repeated row reuse.
 * startup.ps1 opens real release windows, discards a warmup pair, and compares seven pairs by default. It fails above 10% slower startup or 5% higher private bytes or working set. It writes startup.csv to target/compare. The default is the embedded page. Supply -Document for live compilation.
 * map.mjs uses MSVC section 0001 and attributes each interval to the first crate in a Rust v0 symbol at its start. Shared addresses count once. LTO, inlining, padding, generics and missing names limit attribution. Data, resources, imports and external DLLs are excluded. Compare actual executable lengths separately.
-
-
-

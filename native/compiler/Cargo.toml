@@ -2,6 +2,8 @@
 name = "sprig-compiler"
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/gilbert-rothanglien/sprigUI-rust"
 
 [dependencies]
 cssparser = "0.38.0"

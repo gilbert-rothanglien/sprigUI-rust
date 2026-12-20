@@ -2,6 +2,8 @@
 name="sprig-convert"
 version="0.1.0"
 edition="2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/gilbert-rothanglien/sprigUI-rust"
 
 [dependencies]
 sprig-native={path="../native",default-features=false}
@@ -25,3 +27,7 @@ strip=true
 opt-level="s"
 lto="thin"
 codegen-units=1
+
+[dev-dependencies]
+sprig-native={path="../native",default-features=false,features=["probe"]}
+windows={version="0.62.2",features=["Win32_System_Com"]}

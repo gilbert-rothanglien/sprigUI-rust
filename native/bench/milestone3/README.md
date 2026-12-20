@@ -40,11 +40,11 @@ See the [paired medians](summary.csv) and [raw launches](startup.csv). Each row 
 | sync3 | Seven-pair confirmation of section3 |
 | final3 | Synchronous mapped surface with checked presentation, original target fallback and GPU option |
 
-The final implementation keeps a full-resolution buffer throughout. No working-set trimming, smaller viewport or rendering feature removal was used. Memory grows with physical pixel count. The fallback may use more memory. Live editing and drop-enabled applications do not use this host.
+The final implementation keeps a full-resolution buffer throughout. No working-set trimming, smaller viewport or rendering feature removal was used. Memory grows with physical pixel count. The fallback may use more memory. At this milestone only the standalone viewer used this host. [Interactive applications](../../../image-converter/BENCHMARKS.md) now share its rendering path.
 
 ## Verification and reproduction
 
-Use the [benchmark instructions](../README.md) with [this baseline patch](baseline.patch) in a disposable copy. New host files remain unreferenced in the patched baseline. Build snapshots named before and after, then run the live and embedded comparisons. For the real-window measurements use the following commands from native/.
+These historical paths and commands refer to commit `49710ad`. For the current tree see [the interactive guide](../../../docs/interactive.md). Use the [benchmark instructions](../README.md) with [this baseline patch](baseline.patch) in a disposable copy. New host files remain unreferenced in the patched baseline. Build snapshots named before and after, then run the live and embedded comparisons. For the real-window measurements use the following commands from native/.
 
 ```powershell
 ./bench/startup.ps1 -Before beforeembed -After afterembed -Pairs 11
@@ -52,5 +52,3 @@ cargo test --release --locked --no-default-features --bin viewer -- --ignored
 ```
 
 The interactive test opens a temporary client window and compares RGB pixels between the original software HWND renderer and the new bitmap path. It checks four size/DPI combinations including a return to the original size and three scroll positions each. The comparison is limited to the journal. The offscreen probe covers additional fixtures through the shared renderer and excludes window presentation. No pixel data is persisted by the interactive test.
-
-

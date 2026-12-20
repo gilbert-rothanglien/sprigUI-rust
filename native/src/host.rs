@@ -5,6 +5,10 @@ pub trait Application: 'static {
     fn accepts_file_drops(&self) -> bool {
         true
     }
+    /// Keep Windows input methods available for interactive apps and dialogs.
+    fn needs_ime(&self) -> bool {
+        true
+    }
     fn attach(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
     fn update(&mut self) {}
     fn file_dropped(&mut self, _path: std::path::PathBuf) {}

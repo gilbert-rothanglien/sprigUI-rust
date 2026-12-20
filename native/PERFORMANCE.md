@@ -1,6 +1,6 @@
 # Sprig Native release measurements
 
-See the [embedded window benchmarks](bench/milestone3/README.md), [live and embedded results](bench/milestone2/README.md), [previous optimization results](bench/RESULTS.md) and [benchmark instructions](bench/README.md).
+See the [shared host verification](bench/milestone4/README.md), [interactive converter results](../image-converter/BENCHMARKS.md), [embedded window benchmarks](bench/milestone3/README.md), [live and embedded results](bench/milestone2/README.md), [previous optimization results](bench/RESULTS.md) and [benchmark instructions](bench/README.md).
 
 ## Earlier renderer comparison
 
@@ -25,12 +25,8 @@ cargo build --release --locked --bin viewer --bin studio
 ./measure.ps1 -Binary studio -Pairs 3
 ```
 
-## Executable size plan
+## Historical size experiments
 
 1. **Applied**. Keep whole-program LTO, one codegen unit, stripped symbols and abort-on-panic. Optimize the local package for size with z. In a controlled final-crate trial, switching s to z reduced the runtime viewer from 1,346,048 to 1,303,040 bytes with the same features. After adding repeated grid tracks and other changes, the final live binary is 1,304,576 bytes (1,274 KiB). Studio is 598,016 bytes (584 KiB).
 2. **Applied for fixed documents**. The optional embedded build is 603,136 bytes (589 KiB). It retains the same layout and painting implementation but omits the ability to open another document. Keep the live build for general file use.
-3. **Next experiment**. Generate a linker map and rank contributions from HTML parsing, selector matching, layout, text shaping and window creation. Check for duplicate implementations and unused dependency features. Use one shared implementation for any repeated conversions or large generic routines that the linker cannot fold.
-4. **Acceptance gate**. Compare identical live inputs and feature flags. Run the workspace tests and check both responsive widths, text wrapping, inline styling and linked CSS. Alternate at least ten launch pairs on an idle machine. Keep only reductions with unchanged rendering and no repeatable startup, CPU or memory regression. Avoid binary packers that move the cost into launch time.
-
-
-
+3. See the [linker map analysis](bench/milestone2/README.md) and [standalone host comparison](bench/milestone3/README.md) for subsequent experiments.

@@ -370,6 +370,9 @@ fn flatten(
 impl Application for Viewer {
     type Page = Page;
     // The standalone document viewer has no drop handler.
+    fn needs_ime(&self) -> bool {
+        false
+    }
     fn accepts_file_drops(&self) -> bool {
         false
     }

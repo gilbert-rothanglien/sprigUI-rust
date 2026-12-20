@@ -1,0 +1,55 @@
+# Sprig Convert benchmarks
+
+The baseline is the converter built from [49710ad](https://github.com/gilbert-rothanglien/sprigUI-rust/commit/49710ad) with its Tao window host. The candidate uses the same HTML, CSS, sample image, codecs and options. The compact host handles mouse capture, scrolling, dropped file paths, window resizing and worker notifications. It keeps input methods enabled for native file dialogs.
+
+## Startup and memory
+
+Windows x64 MSVC release builds. The [benchmark script](compare.ps1) rotates three launches per round. Round zero warms each mode and is excluded. These are medians of seven measured rounds using the bundled 1440 × 960 Dusk SVG in a default 1040 × 700 logical window. See [all launches](bench/startup.csv).
+
+| Metric | Baseline | Compact + HWND | Compact + mapped bitmap |
+| --- | ---: | ---: | ---: |
+| Process launch to report | 115.97 ms | 104.58 ms | 102.38 ms |
+| Rust entry to first frame | 51.47 ms | 35.55 ms | 33.81 ms |
+| Working set | 45,715,456 B | 43,614,208 B | 40,169,472 B |
+| Private bytes | 27,312,128 B | 26,980,352 B | 21,114,880 B |
+| Executable | 15,566,336 B | 15,350,784 B | 15,350,784 B |
+
+The last two columns use the same binary. The middle column passes `--hwnd` to isolate the window-host change. The final mode cut median launch time by 11.7%, working set by 12.1%, and executable size by 215,552 bytes. The [earlier host-only experiment](bench/host-only.csv) preceded slider layout reuse. Compare each experiment with its own baseline because system load varied.
+
+Memory was sampled 550 ms after the first report. File decoding and size estimation run asynchronously. Neither preview completion nor conversion throughput is measured here. Large inputs can require much more memory. Startup is measured through the first successful paint report, including process creation and stdout overhead. A cold start can take longer.
+
+## Slider click to paint
+
+[Release test](src/ui_tests.rs) timings in microseconds use the same converter and decoded sample for both strategies. The test alternates which path runs first, discards three warmup pairs, and reports medians of 31 pairs per slider. Rendering uses a full-resolution mapped bitmap. Pixel readback and file encoding are outside the timed section.
+
+| Slider | Rebuild layout | Reuse layout |
+| --- | ---: | ---: |
+| Quality | 2,017 µs | 1,007 µs |
+| DPI | 2,025 µs | 1,013 µs |
+| Scale | 2,061 µs | 1,021 µs |
+
+All 102 paired bitmap comparisons, including warmups, matched byte for byte. Only active slider clicks reuse the page. Format changes and updated text still trigger layout. [Median data](bench/sliders.csv) is included.
+
+## Verification
+
+The control test exercises asynchronous preview loading, estimation, all 15 format selections, quality, DPI, scale, compression and the file-drop callback. Codec tests write and reopen each format and convert it to WebP. They also check overwrite protection and invalid input. Native file-picker interaction and OS drag initiation require separate manual testing.
+
+The temporary window test compares the loaded sample and controls on the HWND and mapped rendering paths at four size/DPI settings and three scroll positions each. One early run differed by 10 pixels at 144 DPI after scrolling. The cause was not established. Twelve sequential reruns and both final release test runs matched exactly. No pixel tolerance was added.
+
+## Reproduce
+
+Use a disposable sibling checkout for the baseline. From the repository root in PowerShell, with an idle interactive desktop and unchanged display settings, run the following.
+
+```powershell
+git worktree add --detach ../sprig-baseline 49710ad
+cargo build --release --locked --manifest-path ../sprig-baseline/image-converter/Cargo.toml
+cargo build --release --locked --manifest-path image-converter/Cargo.toml
+New-Item -ItemType Directory -Force image-converter/target/compare
+Copy-Item ../sprig-baseline/image-converter/target/release/sprig-convert.exe image-converter/target/compare/before.exe
+Copy-Item image-converter/target/release/sprig-convert.exe image-converter/target/compare/after.exe
+./image-converter/compare.ps1 -Pairs 7
+cargo test --release --locked --manifest-path image-converter/Cargo.toml slider_layout_equivalence -- --nocapture
+cargo test --release --locked --manifest-path image-converter/Cargo.toml converter_pixels -- --ignored
+```
+
+The script writes new measurements under `image-converter/target/compare`. It fails on an increase in executable size, more than 5% higher memory or more than 10% slower startup. It checks the final mode against the baseline.

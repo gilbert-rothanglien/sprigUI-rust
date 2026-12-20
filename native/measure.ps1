@@ -1,6 +1,6 @@
 param([string]$Binary='viewer',[int]$Pairs=3,[string]$Document='', [switch]$Compare, [ValidatePattern("^\w+$")][string]$Before="before", [ValidatePattern("^\w+$")][string]$After="after")
 $ErrorActionPreference='Stop'
-if (!$Compare) {$exe=(Get-Item (Join-Path $PSScriptRoot "target/release/$Binary.exe")).FullName}
+if (!$Compare) {$exe=(Get-Item (Join-Path $PSScriptRoot "../target/release/$Binary.exe")).FullName}
 foreach ($i in 0..$Pairs) {
   $order=if ($i%2) {'software','gpu'} else {'gpu','software'}
   if ($Compare) {
@@ -28,5 +28,3 @@ foreach ($i in 0..$Pairs) {
     [pscustomobject]@{Run=$i;Mode=$mode;RustMs=[double]$line.Result/1000;LaunchMs=$timer.Elapsed.TotalMilliseconds;PrivateBytes=$private;WorkingSet=$resident}
   }
 }
-
-

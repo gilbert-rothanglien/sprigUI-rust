@@ -1,23 +1,18 @@
-[package]
-name = "sprig_ui"
-version = "0.1.0"
-edition = "2024"
-
-[features]
-benchmark = []
-
-[dependencies]
-tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
-wry = { version = "0.58.2", default-features = false }
-serde_json = "1"
+[workspace]
+members = ["native", "native/compiler"]
+default-members = ["native"]
+exclude = ["image-converter"]
+resolver = "3"
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
-codegen-units = 1
+lto = true
 strip = true
 panic = "abort"
+codegen-units = 1
 
-[build-dependencies]
-base64 = "0.23.1"
-sha2 = "0.11.3"
+[profile.release.package.sprig-native]
+opt-level = "z"
+
+[profile.release.package.taffy]
+opt-level = "z"

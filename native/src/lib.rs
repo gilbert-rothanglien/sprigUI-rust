@@ -5,3 +5,6 @@ pub mod graphics;
 pub mod host;
 pub mod style;
 pub mod viewer;
+
+#[cfg(not(feature = "live"))]
+pub mod compact;

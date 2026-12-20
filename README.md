@@ -1,61 +1,69 @@
-# Sprig UI
+# Sprig Native
 
-The [Sprig Native viewer](native/README.md) opens local HTML and CSS in a separate Rust workspace. The instructions below run the interactive WebView2 application.
+A Windows desktop UI framework written in Rust. Describe a window with HTML and CSS, use Rust for interaction, and draw directly with Direct2D and DirectWrite.
 
-A Windows desktop framework prototype for trusted HTML, CSS and JavaScript. The included Form Studio demo renders a flower in Canvas 2D. Change a slider for a local redraw or click Shuffle for a round trip through Rust.
+[Quick start](#quick-start) · [Build an interactive app](docs/interactive.md) · [Supported HTML and CSS](native/README.md#rendering) · [Benchmarks](#benchmarks) · [License](LICENSE)
 
-## Run
+**Sprig Native is the default framework on `main`.** It runs without WebView2 or a JavaScript engine. The previous browser-based implementation and its build guide are preserved on [`legacy-webview2`](https://github.com/gilbert-rothanglien/sprigUI-rust/tree/legacy-webview2).
 
-Use stable Rust for x64 Windows MSVC, the Visual Studio C++ tools, a Windows SDK and the [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). From the project directory run `cargo run --locked --release`. Close the release window before rebuilding the same executable on Windows. After the dependencies have been downloaded you can add `--offline`.
+## Quick start
 
-The output is `target/release/sprig_ui.exe`. WebView2 also needs a writable user data directory. Test deployment from a writable folder. This prototype has no installer.
+Use Windows x64, stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools and a Windows SDK. Run these commands in PowerShell. The first build downloads Cargo dependencies.
 
-## Architecture
-
-| Layer | Responsibility |
-| --- | --- |
-| [Framework](src/lib.rs) | Tao owns one native window and waits for OS events. Wry hosts the system WebView2 runtime and routes embedded assets and messages. |
-| [Application](src/main.rs) | Sets the title and dimensions, registers assets and handles the two demo commands. |
-| [Document](ui/index.html) | Defines semantic controls and the demo content policy. |
-| [Build script](build.rs) | Assembles one HTML page with only the referenced component fragments and their styles. |
-| [Layout](ui/style.css) | Uses CSS Grid and switches to a stacked layout on narrow windows. |
-| [Interaction](ui/app.js) | Handles inputs, renders the canvas and listens for native replies. |
-
-### Build another window
-
-Replace the body of main with an App builder. Run once on the main thread.
-
-```rust
-fn main() -> sprig_ui::Result {
-    sprig_ui::App::new("My app", include_str!(concat!(env!("OUT_DIR"), "/page.html")))
-        .size(960, 640)
-        .run(|name| match name {
-            "ready" => Some(sprig_ui::json!({"version": "1.0"})),
-            "shuffle" => Some(sprig_ui::json!(42)),
-            _ => None,
-        })
-}
+```powershell
+git clone https://github.com/gilbert-rothanglien/sprigUI-rust.git
+Set-Location sprigUI-rust
+cargo run --locked --release
 ```
 
-Wry maps the private protocol to https://sprig.localhost/ on Windows. The demo serves the generated document in one response. Missing paths return 404. No HTTP server or filesystem lookup is involved. Rebuild after editing assets. The content policy allows only the specific compiled script and style blocks by hash. Navigation is limited to the root and popups are denied.
+The default viewer opens **Field Notes**, the bundled journal. Resize the window to exercise the responsive grid. Close the window before rebuilding the same executable.
 
-### Include just the components you use
+| Try this | Command from the repository root |
+| --- | --- |
+| Preview a different HTML file | `cargo run --release --locked -- native/pages/check.html` |
+| Package the journal without the live parser | `cargo run --release --locked --no-default-features --bin viewer` |
+| Run native Form Studio | `cargo run --release --locked --bin studio` |
+| Convert an image | `cargo run --release --locked --manifest-path image-converter/Cargo.toml` |
 
-Place a marker such as `<!--sprig:palette-->` on its own line in [ui/index.html](ui/index.html). The compiler inserts [palette.html](ui/parts/palette.html) at that location and [palette.css](ui/parts/palette.css) at the styles marker in [ui/style.css](ui/style.css). Repeated includes share one stylesheet. Component names accept ASCII letters, digits, underscores and hyphens. Keep includes at one level. Avoid duplicate IDs when reusing fragments.
+## How it works
 
-Only referenced parts are read. The base CSS and application JavaScript are always included. Update JavaScript references when removing a control that the demo needs. The build preserves selectors that can appear after startup, including the connected indicator, keyboard focus, radio selection and responsive layout. No styles are discarded based on a single DOM snapshot. All three current parts are in use. For other apps with separate modules or assets, use `App::asset` with a leading slash and a content policy that allows those resources.
+1. The [compiler](native/compiler/src/tree.rs) parses trusted local HTML and matches CSS selectors. It interns repeated strings and maps and records style variants for supported width queries.
+2. For an embedded app, a [build script](image-converter/build.rs) emits static Rust tables. The live viewer can also compile documents at startup.
+3. The [renderer](native/src/viewer/render.rs) lays out boxes with Taffy, shapes text with DirectWrite, and paints visible content with Direct2D.
+4. A Rust [application](native/src/host.rs) handles events. The [compact Win32 host](native/src/compact.rs) supports mouse capture, file drops, scrolling, background work and high-DPI windows. The Tao host remains available.
 
-### Bridge
+This is a prototype with a [documented subset of HTML and CSS](native/README.md#rendering). It supports block, flex and grid layouts. It does not execute scripts or implement browser DOM APIs. Use trusted input.
 
-Register a listener for the window event `sprig` before calling `window.ipc.postMessage("ready")`. Rust accepts command names of 1–64 ASCII letters, digits or underscores and queues them on the UI loop. The handler returns an optional JSON value. Read `event.detail.name` and `event.detail.data` in JavaScript. Use explicit command matches and keep handlers short. This version has no arbitrary arguments, request IDs or background task scheduler. Only use trusted bundled code.
+## Build your own interface
 
-### Performance and compatibility
+Start with the [interactive guide](docs/interactive.md) and the [image converter](image-converter/README.md). Edit [the converter HTML](image-converter/ui/index.html) and [stylesheet](image-converter/ui/style.css), then rebuild. The [Rust application](image-converter/src/main.rs) handles controls, rendering the preview, and dispatching codec work.
 
-The release profile uses size optimization, thin LTO, one codegen unit, stripped symbols and abort-on-panic. The demo coalesces redraws with requestAnimationFrame, caps canvas pixel density at 2 and schedules no recurring animation when idle. It requires no Node process or bundled browser. Available web APIs depend on the installed [WebView2 runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/evergreen-vs-fixed-version), browser permissions and content policy. Feature-test optional APIs before use.
+For a read-only page, [package a single HTML file](native/README.md#package-a-single-page) with `SPRIG_HTML`. The sample converter has a separate manifest and lockfile to keep image codecs out of the framework workspace.
 
-The demo fits the canvas backing store to the flower, reuses the seed path, batches seed drawing and skips duplicate frames. The host asks WebView2 for a lower memory target on minimize and restores the normal target on return. This [best-effort hint](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2.memoryusagetargetlevel) can trade some resume latency for reduced memory pressure. See [benchmark results](PERFORMANCE.md).
+## Benchmarks
 
-### Checks
+Windows x64 release builds, 1040 × 700 logical pixels, software rendering. Times are median warm launches from process start to the first reported frame. Working set was sampled 550 ms later. Units are decimal.
 
-Run `cargo fmt --check`, `cargo test --locked` and `cargo clippy --locked --release --all-targets -- -D warnings`. For a manual smoke test, confirm Connected appears, Shuffle changes the figure and control values, and Reset restores figure 01. Check the stacked layout by narrowing the window below 760 CSS pixels.
+| Comparison | Launch | Working set | Executable |
+| --- | ---: | ---: | ---: |
+| [Embedded journal](native/bench/milestone3/README.md), standalone host milestone | 70.86 → 44.74 ms | 31.31 → 22.66 MB | 606 → 428 KB |
+| [Sprig Convert](image-converter/BENCHMARKS.md), interactive host milestone | 115.97 → 102.38 ms | 45.72 → 40.17 MB | 15.57 → 15.35 MB |
 
+These rows describe different workloads. The converter includes image codecs and decodes a 1440 × 960 SVG on a worker. Its first frame can precede the preview and estimated output size. Memory readings are snapshots, not peak limits. Hardware, DPI, file cache state and concurrent work affect the results.
+
+See the [native measurement guide](native/bench/README.md) for reproducible comparisons and [interactive results](image-converter/BENCHMARKS.md) for slider timing, pixel checks and raw data.
+
+## Development
+
+```powershell
+cargo fmt --all --check
+cargo test --locked --workspace --all-features
+cargo test --locked --no-default-features --lib
+cargo test --locked --release --manifest-path image-converter/Cargo.toml
+```
+
+The window pixel tests are opt-in because they open real windows. [Run them on an interactive desktop](docs/interactive.md#verification). Node.js is only used by some benchmark tools.
+
+## License
+
+[GNU Affero General Public License version 3](LICENSE) (`AGPL-3.0-only`). Third-party packages retain their own licenses.
