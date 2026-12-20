@@ -12,6 +12,7 @@ sprig-compiler = { path = "compiler" }
 [features]
 probe = []
 reactive = []
+animation = []
 default = ["live"]
 live = ["dep:sprig-compiler"]
 

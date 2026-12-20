@@ -33,6 +33,8 @@ struct Window<A: Application> {
     page: Option<A::Page>,
     size: (u32, u32, u32),
     measure: Option<Instant>,
+    #[cfg(feature = "animation")]
+    tick: Option<Instant>,
     failed: bool,
 }
 
@@ -186,6 +188,11 @@ unsafe extern "system" fn procedure<A: Application>(
                 InvalidateRect(hwnd, null(), 0);
             }
             WM_SIZE => {
+                #[cfg(feature = "animation")]
+                if wp == SIZE_MINIMIZED as usize {
+                    KillTimer(hwnd, 2);
+                    with_window::<A>(|s| s.tick = None);
+                }
                 with_window::<A>(|s| s.viewer.release());
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -297,6 +304,17 @@ unsafe extern "system" fn procedure<A: Application>(
                         ) {
                             Ok(()) => {
                                 s.failed = false;
+                                #[cfg(feature = "animation")]
+                                if s.viewer.animating() && IsIconic(hwnd) == 0 {
+                                    if s.tick.is_none() {
+                                        if SetTimer(hwnd, 2, 15, None) == 0 {
+                                            PostQuitMessage(1);
+                                        }
+                                        s.tick = Some(Instant::now());
+                                    }
+                                } else if s.tick.take().is_some() {
+                                    KillTimer(hwnd, 2);
+                                }
                                 if let Some(start) = s.measure.take() {
                                     println!("{}", start.elapsed().as_micros());
                                     if SetTimer(hwnd, 1, 1500, None) == 0 {
@@ -322,6 +340,20 @@ unsafe extern "system" fn procedure<A: Application>(
                     });
                 }
                 EndPaint(hwnd, &ps);
+            }
+            #[cfg(feature = "animation")]
+            WM_TIMER if wp == 2 => {
+                with_window::<A>(|s| {
+                    if let Some(last) = s.tick.as_mut()
+                        && s.viewer.animating()
+                    {
+                        let now = Instant::now();
+                        let elapsed = now.duration_since(*last);
+                        *last = now;
+                        s.viewer.advance(elapsed);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
             }
             WM_TIMER if wp == 1 => {
                 DestroyWindow(hwnd);
@@ -406,6 +438,8 @@ pub fn run<A: Application>(
             page: None,
             size: (0, 0, 0),
             measure,
+            #[cfg(feature = "animation")]
+            tick: None,
             failed: false,
         })));
         ShowWindow(hwnd, SW_SHOW);

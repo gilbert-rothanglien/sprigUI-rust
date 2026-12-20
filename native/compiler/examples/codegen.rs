@@ -3,7 +3,7 @@ fn main() {
     for file in [
         "pages/check.html",
         "pages/index.html",
-        "../image-converter/ui/index.html",
+        "../example/image-converter/ui/index.html",
         "target/compare/cards.html",
     ] {
         let image = sprig_compiler::compile_file(Path::new(file)).unwrap().0;

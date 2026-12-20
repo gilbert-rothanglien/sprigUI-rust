@@ -67,6 +67,8 @@ pub fn compare<A: Application>(create: impl Fn() -> A) {
             page: None,
             size: (0, 0, 0),
             measure: None,
+            #[cfg(feature = "animation")]
+            tick: None,
             failed: false,
         };
         // The existing HWND path uses software unless --gpu was supplied.

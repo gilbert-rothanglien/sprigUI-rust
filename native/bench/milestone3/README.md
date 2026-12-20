@@ -16,13 +16,13 @@ Eleven measured pairs, alternating order, with the first pair excluded as warmup
 
 Seven of eleven measured launches were below 45 ms. The range was 41.87–48.87 ms. These are repeated launches with warm caches. The median clears the target by 0.265 ms and may change with machine load. No cold-start guarantee is implied.
 
-All 12 window comparisons matched. The [live](live.json) and [embedded](embedded.json) offscreen measurements passed their regression gates. The slowest relative change was the wide embedded journal, from 1.887 to 1.912 ms. No broad rendering speedup is claimed. All nine workspace tests passed.
+All 12 window comparisons matched. The [live](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/milestone3/live.json) and [embedded](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/milestone3/embedded.json) offscreen measurements passed their regression gates. The slowest relative change was the wide embedded journal, from 1.887 to 1.912 ms. No broad rendering speedup is claimed. All nine workspace tests passed.
 
 Release SHA-256 is CA51343C482432D007655967C9A48CC6EEDAA54BAA7E676262951F26B3C33D47. The frozen baseline is 35F933690F1FBDF657F1FC44746869E2AE6C40E1FC3173F84089D08279D0B6D6.
 
 ## Experiments
 
-See the [paired medians](summary.csv) and [raw launches](startup.csv). Each row compares a specific candidate to the frozen base3 binary. Use the paired baseline for each experiment because machine load changed across runs. The early comparisons used three measured pairs plus one warmup. Only the finalists received longer runs. Timing is wall time from process launch through first frame report. The working set is sampled 550 ms later, excluding startup peaks. All sizes use decimal units.
+See the [paired medians](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/milestone3/summary.csv) and [raw launches](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/milestone3/startup.csv). Each row compares a specific candidate to the frozen base3 binary. Use the paired baseline for each experiment because machine load changed across runs. The early comparisons used three measured pairs plus one warmup. Only the finalists received longer runs. Timing is wall time from process launch through first frame report. The working set is sampled 550 ms later, excluding startup peaks. All sizes use decimal units.
 
 | Build | Experiment |
 |---|---|
@@ -40,7 +40,7 @@ See the [paired medians](summary.csv) and [raw launches](startup.csv). Each row 
 | sync3 | Seven-pair confirmation of section3 |
 | final3 | Synchronous mapped surface with checked presentation, original target fallback and GPU option |
 
-The final implementation keeps a full-resolution buffer throughout. No working-set trimming, smaller viewport or rendering feature removal was used. Memory grows with physical pixel count. The fallback may use more memory. At this milestone only the standalone viewer used this host. [Interactive applications](../../../image-converter/BENCHMARKS.md) now share its rendering path.
+The final implementation keeps a full-resolution buffer throughout. No working-set trimming, smaller viewport or rendering feature removal was used. Memory grows with physical pixel count. The fallback may use more memory. At this milestone only the standalone viewer used this host. [Interactive applications](../../../example/image-converter/BENCHMARKS.md) now share its rendering path.
 
 ## Verification and reproduction
 

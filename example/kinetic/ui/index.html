@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><title>Kinetic</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><div class="brand"><strong>✳</strong><h1>Kinetic</h1></div><small>SPRIG NATIVE   /   3D STUDY</small></header>
+<main>
+<section>
+<div id="scene" on:click="orbit"></div>
+<div class="transport"><button id="play" on:click="play">{transport}</button><div id="meter"></div><button id="reset" on:click="reset">Reset</button></div>
+</section>
+<aside>
+<small>GEOMETRY</small>
+<h2>{name}</h2>
+<div class="forms">
+<button id="trefoil" on:click="trefoil" data-selected="#203f42" data-stroke="#6fe4c0">01     Trefoil</button>
+<button id="ripple" on:click="ripple" data-selected="#203f42" data-stroke="#6fe4c0">02     Ripple</button>
+<button id="weave" on:click="weave" data-selected="#203f42" data-stroke="#6fe4c0">03     Weave</button>
+</div>
+<div class="rule"></div>
+<small>FINISH</small>
+<button class="setting" id="palette" on:click="palette">{finish}</button>
+<button class="setting" id="mode" on:click="mode">{mode}</button>
+<div class="rule"></div>
+<small>ROTATION SPEED</small>
+<div class="speed"><button id="slower" on:click="slower">−</button><b>{speed}</b><button id="faster" on:click="faster">+</button></div>
+</aside>
+</main>
+<footer><span>Drag horizontally to rotate</span><span>{stats}</span></footer>
+</body></html>

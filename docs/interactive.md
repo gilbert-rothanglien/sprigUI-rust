@@ -1,6 +1,12 @@
 # Building an interactive Sprig Native app
 
-The [image converter](../image-converter) is the working example. Its application builds separately so it can use the compact host without enabling live HTML loading.
+The [image converter](../example/image-converter) is the working example. Its application builds separately so it can use the compact host without enabling live HTML loading.
+
+## Animated frames on Windows
+
+Enable the `animation` feature alongside `reactive` with default features disabled. In the compact host, implement `Application::animating` and `Application::advance`. Return true from `animating` during playback. Advance simulation using the elapsed `Duration` and draw in `paint`. See [Kinetic](../example/kinetic/src/main.rs).
+
+The host requests timer events at 15 ms intervals while playing, stops the timer after a paused frame and suspends it on minimize. Scheduling depends on Windows and application load. The timer is independent of monitor refresh. Update only the overlay when possible, passing its bounds to `Viewer::draw_dirty`. Changes to generated state still trigger layout when needed.
 
 ## Automatic state and two-way input
 
@@ -50,7 +56,7 @@ Use unique stable keys within each list. An unchanged key and label can retain i
 
 `Viewer::paint` tracks the preceding display list on retained software bitmaps. It clips redraws to a conservative rectangle and skips unchanged frames when possible. Window targets, different geometry, scrolling, focus changes and invalidated surfaces use full painting. This optimization concerns rendering. The compact host still presents the bitmap through GDI.
 
-For custom drawing, pass the union of changed overlay bounds to `Viewer::draw_dirty`, draw the overlays and call `Graphics::end` once. Its returned rectangle is the active clip. `None` means full drawing. Call `Viewer::invalidate` before replacing a bitmap or when a clip could cross a scaled image. See [Sprig Convert](../image-converter/src/main.rs).
+For custom drawing, pass the union of changed overlay bounds to `Viewer::draw_dirty`, draw the overlays and call `Graphics::end` once. Its returned rectangle is the active clip. `None` means full drawing. Call `Viewer::invalidate` before replacing a bitmap or when a clip could cross a scaled image. See [Sprig Convert](../example/image-converter/src/main.rs).
 
 ## Explicit binding API
 
@@ -64,7 +70,7 @@ sprig-native = { path = "../native", default-features = false, features = ["reac
 sprig-compiler = { path = "../native/compiler" }
 ```
 
-Use [build.rs](../image-converter/build.rs) to compile the HTML and linked stylesheets. Call `page.reactive_rust()?` and write the result to `OUT_DIR`. Register the inputs with Cargo so changing the template rebuilds the app. This mode works with embedded documents. The live file viewer does not evaluate directives.
+Use [build.rs](../example/image-converter/build.rs) to compile the HTML and linked stylesheets. Call `page.reactive_rust()?` and write the result to `OUT_DIR`. Register the inputs with Cargo so changing the template rebuilds the app. This mode works with embedded documents. The live file viewer does not evaluate directives.
 
 ```html
 <main>
@@ -128,7 +134,7 @@ fn relayout_on_update(&self) -> bool { self.ui.needs_layout() }
 - `{count}` occupies the entire text of one element. Use a separate span inside a sentence. Unset fields are blank. `data-bind="count"` keeps the original child content until the first value arrives.
 - `if="visible"` omits the entire subtree when false or unset. A list accepts an ordered vector of (key, text) strings. Row keys provide IDs for bounds queries. CSS is matched to the template at build time. Nested loops, arbitrary expressions and per-row CSS selector matching are unsupported.
 - Use `on:click` on a box such as a button. The generated dispatcher calls `on_<handler>` on the Rust app with coordinates, bounds and an optional zero-based row index. Inline text merged into an ancestor paragraph has no independent hit box.
-- In explicit mode, call the field setters through the viewer after changing Rust state. Worker threads send results to the UI thread as in [Sprig Convert](../image-converter/src/main.rs).
+- In explicit mode, call the field setters through the viewer after changing Rust state. Worker threads send results to the UI thread as in [Sprig Convert](../example/image-converter/src/main.rs).
 - Equal writes leave a clean page clean. The viewer retains the most recent layout tree for the same viewport and graphics target. A changed nonempty text leaf gets a fresh DirectWrite layout and invalidates its Taffy ancestors. Visibility changes, missing leaves, merged inline runs and some empty text transitions can require a full rebuild. Retained resources belong to one graphics target.
 - For an existing app using `page.rust()`, the original `Viewer::new`, `viewer.bindings` and `Viewer::hit` API remains available without the reactive feature.
 
@@ -156,8 +162,8 @@ Run these commands separately from the repository root on an interactive Windows
 
 ```powershell
 cargo test --locked --no-default-features --lib compare_window_pixels -- --ignored
-cargo test --release --locked --manifest-path image-converter/Cargo.toml converter_pixels -- --ignored
-cargo test --release --locked --manifest-path image-converter/Cargo.toml slider_layout_equivalence -- --nocapture
+cargo test --release --locked --manifest-path example/image-converter/Cargo.toml converter_pixels -- --ignored
+cargo test --release --locked --manifest-path example/image-converter/Cargo.toml slider_layout_equivalence -- --nocapture
 ```
 
 The first two tests compare the RGB pixels of two rendering paths in a temporary window. The third compares slider paints with and without calling layout again. Interactive tests are sensitive to desktop interference. Investigate any mismatch before accepting a change.

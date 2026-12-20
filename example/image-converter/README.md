@@ -1,6 +1,6 @@
 # Sprig Convert
 
-A local Windows image converter and a working example of a [Sprig Native interactive app](../docs/interactive.md). It uses the compact Win32 host and a precompiled HTML/CSS interface. No browser or image upload is involved.
+A local Windows image converter and a working example of a [Sprig Native interactive app](../../docs/interactive.md). It uses the compact Win32 host and a precompiled HTML/CSS interface. No browser or image upload is involved.
 
 The [template](ui/index.html) turns the codec list into format buttons, shows image details after loading, and dispatches clicks to [Rust handlers](src/main.rs). The release profile applies size optimization to the application and native viewer. See the [paired benchmark](BENCHMARKS.md#reactive-converter).
 
@@ -33,4 +33,4 @@ cargo test --locked --release converter_pixels -- --ignored
 
 The second command opens a temporary comparison window. See [benchmark results](BENCHMARKS.md) for the measurements and reproduction steps.
 
-Licensed under [AGPL-3.0-only](../LICENSE).
+Licensed under [AGPL-3.0-only](../../LICENSE).

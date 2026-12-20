@@ -17,13 +17,13 @@ The baseline is [ed7580d](https://github.com/gilbert-rothanglien/sprigUI-rust/co
 | Private bytes | 21,409,792 B | 21,168,128 B |
 | Executable | 15,273,984 B | 15,252,992 B |
 
-Seven measured pairs alternate order after one excluded warmup pair. See [slider samples](controls.csv), [format samples](formats.csv) and [launch samples](milestone.csv). The first process launch took 108.56 ms and 279.36 ms respectively. First-frame timing can precede preview loading. Working set and private bytes are sampled 550 ms after the report. The launch and format differences are small and do not establish improvements.
+Seven measured pairs alternate order after one excluded warmup pair. See [slider samples](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/state/controls.csv), [format samples](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/state/formats.csv) and [launch samples](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/state/milestone.csv). The first process launch took 108.56 ms and 279.36 ms respectively. First-frame timing can precede preview loading. Working set and private bytes are sampled 550 ms after the report. The launch and format differences are small and do not establish improvements.
 
 Interaction timings are medians of per-process medians on the same 1040 × 700 bitmap, without a concurrent encoder. The slider test uses 31 measured clicks per control after three warmups. Compare the ClickPaintUs columns across builds. The reference path in the new binary also forces full drawing. All 102 slider comparisons in each candidate process matched its full redraw. Each format process warms all 15 formats and measures 60 more switches. All 120 paired format frame hashes matched. The separate HWND versus bitmap window comparison passed.
 
 ## Individual development steps
 
-The [fixture](../../tests/milestone.html) contains a text input, a second view of the field and 15 rows. Values are median microseconds on a 640 × 480 software bitmap, 101 samples after 10 warmups. Each row adds to the previous one. [Raw results](stages.csv) include a final pixel checksum for each workload. Checksums were identical across stages.
+The [fixture](../../tests/milestone.html) contains a text input, a second view of the field and 15 rows. Values are median microseconds on a 640 × 480 software bitmap, 101 samples after 10 warmups. Each row adds to the previous one. [Raw results](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/state/stages.csv) include a final pixel checksum for each workload. Checksums were identical across stages.
 
 | Stage | Text update | Rotate rows | Rename row | Unchanged paint |
 | --- | ---: | ---: | ---: | ---: |
@@ -39,13 +39,13 @@ These are sequential development measurements, one run per stage. The baseline u
 
 ## Reproduce the final comparisons
 
-From the repository root, set up two clean checkouts at the baseline and this revision. Run `cargo build --release --locked` and `cargo test --release --locked --no-run` in each image-converter directory. Copy the two release binaries into the final checkout under `image-converter/target/compare` as `reactive-old.exe` and `reactive-new.exe`, and the reported test binaries as `oldtest.exe` and `newtest.exe`. Run on an idle interactive desktop.
+From the repository root, set up two clean checkouts at the baseline and this revision. Run `cargo build --release --locked` and `cargo test --release --locked --no-run` in each converter directory (`image-converter` on the baseline and `example/image-converter` here). Copy the two release binaries into the final checkout under `example/image-converter/target/compare` as `reactive-old.exe` and `reactive-new.exe`, and the reported test binaries as `oldtest.exe` and `newtest.exe`. Run on an idle interactive desktop.
 
 ```powershell
-./image-converter/compare-sliders.ps1
-./image-converter/compare-formats.ps1
-./image-converter/compare.ps1 -Reactive -Report milestone
-cargo test --release --locked --manifest-path image-converter/Cargo.toml converter_pixels -- --ignored
+./example/image-converter/compare-sliders.ps1
+./example/image-converter/compare-formats.ps1
+./example/image-converter/compare.ps1 -Reactive -Report milestone
+cargo test --release --locked --manifest-path example/image-converter/Cargo.toml converter_pixels -- --ignored
 cargo test --locked --no-default-features --features reactive,probe --example queue
 cargo test --release --locked --config profile.release.lto=false --no-default-features --features reactive,probe --test milestone -- --nocapture --test-threads=1
 ```

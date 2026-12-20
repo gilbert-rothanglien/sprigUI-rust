@@ -13,11 +13,11 @@ Windows x64 MSVC, rustc 1.100.1, Node 26.14.0. See [method and thresholds](READM
 | Cards | 410 | 4663 → 4503 | 11047 → 7080 |
 | Cards | 1040 | 4762 → 4615 | 11047 → 7080 |
 
-[All stage medians and frame hashes](results.json) cover 120 measured iterations per build and case. A preliminary scrolling fixture produced one pixel comparison failure of unknown cause. Thirty repeat renders and a full rerun matched. The final fixture uses two supported media rules to exercise repeated rows. All top and scrolled frames matched byte for byte in the final run. Timings include allocation counter overhead. The narrow checklist took 11 μs longer. Resource sharing showed mixed timings so no independent speedup is claimed.
+[All stage medians and frame hashes](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/results.json) cover 120 measured iterations per build and case. A preliminary scrolling fixture produced one pixel comparison failure of unknown cause. Thirty repeat renders and a full rerun matched. The final fixture uses two supported media rules to exercise repeated rows. All top and scrolled frames matched byte for byte in the final run. Timings include allocation counter overhead. The narrow checklist took 11 μs longer. Resource sharing showed mixed timings so no independent speedup is claimed.
 
 ## Launch and memory
 
-[Seven alternating pairs](startup.csv) after a warmup pair, live journal, software rendering. Upper precision in the CSV exceeds measurement accuracy. Startup is effectively unchanged. The memory readings are samples 550 ms after first frame. They do not bound peak usage or memory for other documents.
+[Seven alternating pairs](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/startup.csv) after a warmup pair, live journal, software rendering. Upper precision in the CSV exceeds measurement accuracy. Startup is effectively unchanged. The memory readings are samples 550 ms after first frame. They do not bound peak usage or memory for other documents.
 
 | Metric | Before | After |
 |---|---:|---:|
@@ -29,8 +29,8 @@ Windows x64 MSVC, rustc 1.100.1, Node 26.14.0. See [method and thresholds](READM
 
 ## Code size
 
-[Generator measurements](generation.csv) show 14–33% less time to emit Rust source. Reusing identical media rows reduced the cards source from 12,716 to 11,581 bytes. Other generated documents grew by two punctuation/spacing bytes. The linked viewer grew by 1 KiB with the caches and other changes.
+[Generator measurements](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/generation.csv) show 14–33% less time to emit Rust source. Reusing identical media rows reduced the cards source from 12,716 to 11,581 bytes. Other generated documents grew by two punctuation/spacing bytes. The linked viewer grew by 1 KiB with the caches and other changes.
 
-[Baseline](before.csv) and [candidate](after.csv) estimate bytes by crate. The biggest third-party code contributors in the candidate are Taffy (173,271), html5ever (98,352), Tao (66,042), selectors (29,795), hashbrown (22,774) and cssparser (18,652). The estimates cover linked code only. Attribution is approximate after LTO.
+[Baseline](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/before.csv) and [candidate](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench/after.csv) estimate bytes by crate. The biggest third-party code contributors in the candidate are Taffy (173,271), html5ever (98,352), Tao (66,042), selectors (29,795), hashbrown (22,774) and cssparser (18,652). The estimates cover linked code only. Attribution is approximate after LTO.
 
 For the next size experiment, compare package-level size optimization for Taffy, keeping grid, flexbox and block layout enabled. Re-run the same fixtures and real window gate. For packaged apps with fixed content, also measure the existing embedded-only build separately because it omits live document loading.

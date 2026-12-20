@@ -23,16 +23,22 @@ The default viewer opens **Field Notes**, the bundled journal. Resize the window
 | Preview a different HTML file | `cargo run --release --locked -- native/pages/check.html` |
 | Package the journal without the live parser | `cargo run --release --locked --no-default-features --bin viewer` |
 | Run native Form Studio | `cargo run --release --locked --bin studio` |
-| Convert an image | `cargo run --release --locked --manifest-path image-converter/Cargo.toml` |
+| Explore animated 3D geometry | `cargo run --release --locked --manifest-path example/kinetic/Cargo.toml` |
+| Convert an image | `cargo run --release --locked --manifest-path example/image-converter/Cargo.toml` |
 
 ## How it works
 
 1. The [compiler](native/compiler/src/tree.rs) parses trusted local HTML and matches CSS selectors. It interns repeated strings and maps and records style variants for supported width queries.
-2. For an embedded app, a [build script](image-converter/build.rs) emits static Rust tables. The live viewer can also compile documents at startup.
+2. For an embedded app, a [build script](example/image-converter/build.rs) emits static Rust tables. The live viewer can also compile documents at startup.
 3. The [renderer](native/src/viewer/render.rs) lays out boxes with Taffy, shapes text with DirectWrite, and paints visible content with Direct2D.
 4. A Rust [application](native/src/host.rs) handles events. The [compact Win32 host](native/src/compact.rs) supports mouse capture, file drops, scrolling, background work and high-DPI windows. The Tao host remains available.
 
 This is a prototype with a [documented subset of HTML and CSS](native/README.md#rendering). It supports block, flex and grid layouts. It does not execute scripts or implement browser DOM APIs. Use trusted input.
+
+## Interactive examples
+
+- [Kinetic](example/kinetic/README.md) renders animated 3D knots, with drag rotation, multiple materials, wireframe and playback controls.
+- [Sprig Convert](example/image-converter/README.md) converts images locally. Both standalone examples have their own manifests and lockfiles under [example](example/).
 
 ## Try the reactive reading queue
 
@@ -44,7 +50,7 @@ cargo run --locked --no-default-features --features reactive,probe --example que
 
 ## Build your own interface
 
-Start with the [interactive guide](docs/interactive.md) and the [image converter](image-converter/README.md). Edit [the converter HTML](image-converter/ui/index.html) and [stylesheet](image-converter/ui/style.css), then rebuild. The [Rust application](image-converter/src/main.rs) handles controls, rendering the preview, and dispatching codec work.
+Start with the [interactive guide](docs/interactive.md) and the [image converter](example/image-converter/README.md). Edit [the converter HTML](example/image-converter/ui/index.html) and [stylesheet](example/image-converter/ui/style.css), then rebuild. The [Rust application](example/image-converter/src/main.rs) handles controls, rendering the preview, and dispatching codec work.
 
 The opt-in [reactive build](docs/interactive.md#binding-rules) compiles text bindings, conditional elements, repeated rows and click handlers into Rust. Sprig Convert generates its format buttons from the codec list and reuses layout across text changes.
 
@@ -57,13 +63,13 @@ Windows x64 release builds, 1040 × 700 logical pixels, software rendering. Time
 | Comparison | Launch | Working set | Executable |
 | --- | ---: | ---: | ---: |
 | [Embedded journal](native/bench/milestone3/README.md), standalone host milestone | 70.86 → 44.74 ms | 31.31 → 22.66 MB | 606 → 428 KB |
-| [Sprig Convert](image-converter/BENCHMARKS.md), interactive host milestone | 115.97 → 102.38 ms | 45.72 → 40.17 MB | 15.57 → 15.35 MB |
+| [Sprig Convert](example/image-converter/BENCHMARKS.md), interactive host milestone | 115.97 → 102.38 ms | 45.72 → 40.17 MB | 15.57 → 15.35 MB |
 
-The [reactive converter benchmark](image-converter/BENCHMARKS.md#reactive-converter) compares the next release profile with the compact converter. Format switches took 2.008 → 1.087 ms through paint. The executable shrank by 76,800 bytes and warm launch time was effectively unchanged.
+The [reactive converter benchmark](example/image-converter/BENCHMARKS.md#reactive-converter) compares the next release profile with the compact converter. Format switches took 2.008 → 1.087 ms through paint. The executable shrank by 76,800 bytes and warm launch time was effectively unchanged.
 
 These rows describe different workloads. The converter includes image codecs and decodes a 1440 × 960 SVG on a worker. Its first frame can precede the preview and estimated output size. Memory readings are snapshots, not peak limits. Hardware, DPI, file cache state and concurrent work affect the results.
 
-See the [native measurement guide](native/bench/README.md) for reproducible comparisons and [interactive results](image-converter/BENCHMARKS.md) for slider timing, pixel checks and raw data.
+See the [native measurement guide](native/bench/README.md) for reproducible comparisons and [interactive results](example/image-converter/BENCHMARKS.md) for slider timing, pixel checks and raw data.
 
 ## Development
 
@@ -71,7 +77,7 @@ See the [native measurement guide](native/bench/README.md) for reproducible comp
 cargo fmt --all --check
 cargo test --locked --workspace --all-features
 cargo test --locked --no-default-features --lib
-cargo test --locked --release --manifest-path image-converter/Cargo.toml
+cargo test --locked --release --manifest-path example/image-converter/Cargo.toml
 ```
 
 The window pixel tests are opt-in because they open real windows. [Run them on an interactive desktop](docs/interactive.md#verification). Node.js is only used by some benchmark tools.

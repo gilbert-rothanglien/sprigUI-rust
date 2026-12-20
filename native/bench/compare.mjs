@@ -17,8 +17,8 @@ p{padding:8px;margin:4px;background:white}strong{color:#108358;font-family:Conso
 @media(min-width:901px){p{padding:8px}}
 </style>`+Array.from({length:64},(_,i)=>`<p class="item"><strong>Frame ${i}</strong> Café • 東京 🌿 <em>Ready</em></p>`).join(''))
 if(names[0]==='fixtures')process.exit(0)
-const files=embedded?['pages/index.html']:['pages/check.html','pages/index.html','../image-converter/ui/index.html',stress]
-const inputs=[...files,'pages/journal.css',...(embedded?[]:['../image-converter/ui/style.css'])]
+const files=embedded?['pages/index.html']:['pages/check.html','pages/index.html','../example/image-converter/ui/index.html',stress]
+const inputs=[...files,'pages/journal.css',...(embedded?[]:['../example/image-converter/ui/style.css','../example/image-converter/ui/parts/slider.html'])]
 const digest=()=>inputs.map(p=>hash(fs.readFileSync(p))).join(' ')
 const signature=digest()
 const raw=['file,width,round,build,compile_ns,layout_ns,paint_ns,calls,bytes']

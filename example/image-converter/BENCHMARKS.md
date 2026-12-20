@@ -1,10 +1,10 @@
 # Sprig Convert benchmarks
 
-The [latest paired results](../native/bench/state/README.md) cover model synchronization, list updates, reusable fragments, slider controls and retained rendering. The measurements below document earlier releases.
+The [latest paired results](../../native/bench/state/README.md) cover model synchronization, list updates, reusable fragments, slider controls and retained rendering. The measurements below document earlier releases.
 
 ## Reactive converter
 
-The final build uses `opt-level="z"` for Sprig Convert and Sprig Native. Codec dependencies keep their existing settings. The [startup measurements](bench/reactive.csv) passed the unchanged size, memory and startup checks. Seven paired warm launches produced these medians.
+The final build uses `opt-level="z"` for Sprig Convert and Sprig Native. Codec dependencies keep their existing settings. The [startup measurements](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/reactive.csv) passed the unchanged size, memory and startup checks. Seven paired warm launches produced these medians.
 
 | Metric | Previous converter | Reactive, final profile |
 | --- | ---: | ---: |
@@ -16,13 +16,13 @@ The final build uses `opt-level="z"` for Sprig Convert and Sprig Native. Codec d
 | Private bytes | 21,078,016 B | 21,319,680 B |
 | Executable | 15,350,784 B | 15,273,984 B |
 
-The [paired format test](bench/formats.csv) measured 89.8% less time through layout and 45.9% less time through paint. All 120 paired format frames matched byte for byte. All 102 slider comparisons and the separate desktop window comparison passed. Updates still redraw the visible page. Structural changes still rebuild the tree.
+The [paired format test](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/formats.csv) measured 89.8% less time through layout and 45.9% less time through paint. All 120 paired format frames matched byte for byte. All 102 slider comparisons and the separate desktop window comparison passed. Updates still redraw the visible page. Structural changes still rebuild the tree.
 
 Warm launch times were effectively unchanged. The excluded first launch took 112.73 ms for the baseline and 2,170.03 ms for the new executable. The latter reported 42.26 ms inside Rust. The cause of the additional time is unknown. This run cannot establish a cold-start improvement.
 
 ### Original profile experiment
 
-The previous compact converter at [30ce88c](https://github.com/gilbert-rothanglien/sprigUI-rust/commit/30ce88c) provides the baseline. Both versions use the same stylesheet, sample, codecs, format order and 1040 × 700 software surface. The reactive template expands one button over all 15 output formats. The earlier release settings produced these [format timings](bench/formats-balanced.csv) and [process measurements](bench/reactive-balanced.csv).
+The previous compact converter at [30ce88c](https://github.com/gilbert-rothanglien/sprigUI-rust/commit/30ce88c) provides the baseline. Both versions use the same stylesheet, sample, codecs, format order and 1040 × 700 software surface. The reactive template expands one button over all 15 output formats. The earlier release settings produced these [format timings](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/formats-balanced.csv) and [process measurements](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/reactive-balanced.csv).
 
 | Median | Previous converter | Reactive, original profile |
 | --- | ---: | ---: |
@@ -38,11 +38,11 @@ The original profile missed the no-growth check by 7,168 bytes. Each test proces
 
 ### Repeat the reactive comparison
 
-Build both release binaries with locked dependencies, keeping the baseline in a separate checkout. Place them under `image-converter/target/compare` as `reactive-old.exe` and `reactive-new.exe`. Copy only the `format_frames` test from [ui_tests.rs](src/ui_tests.rs) into the baseline test module. Run `cargo test --release --locked --no-run` inside each converter directory and copy the two reported test executables into the same comparison directory as `oldtest.exe` and `newtest.exe`.
+Build both release binaries with locked dependencies, keeping the baseline in a separate checkout. Place them under `example/image-converter/target/compare` as `reactive-old.exe` and `reactive-new.exe`. Copy only the `format_frames` test from [ui_tests.rs](src/ui_tests.rs) into the baseline test module. Run `cargo test --release --locked --no-run` inside each converter directory and copy the two reported test executables into the same comparison directory as `oldtest.exe` and `newtest.exe`.
 
 ```powershell
-./image-converter/compare-formats.ps1 -Pairs 7
-./image-converter/compare.ps1 -Reactive -Pairs 7
+./example/image-converter/compare-formats.ps1 -Pairs 7
+./example/image-converter/compare.ps1 -Reactive -Pairs 7
 cargo test --locked --no-default-features --features reactive --test reactive
 ```
 
@@ -52,7 +52,7 @@ The baseline is the converter built from [49710ad](https://github.com/gilbert-ro
 
 ### Startup and memory
 
-Windows x64 MSVC release builds. The [benchmark script](compare.ps1) rotates three launches per round. Round zero warms each mode and is excluded. These are medians of seven measured rounds using the bundled 1440 × 960 Dusk SVG in a default 1040 × 700 logical window. See [all launches](bench/startup.csv).
+Windows x64 MSVC release builds. The [benchmark script](compare.ps1) rotates three launches per round. Round zero warms each mode and is excluded. These are medians of seven measured rounds using the bundled 1440 × 960 Dusk SVG in a default 1040 × 700 logical window. See [all launches](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/startup.csv).
 
 | Metric | Baseline | Compact + HWND | Compact + mapped bitmap |
 | --- | ---: | ---: | ---: |
@@ -62,7 +62,7 @@ Windows x64 MSVC release builds. The [benchmark script](compare.ps1) rotates thr
 | Private bytes | 27,312,128 B | 26,980,352 B | 21,114,880 B |
 | Executable | 15,566,336 B | 15,350,784 B | 15,350,784 B |
 
-The last two columns use the same binary. The middle column passes `--hwnd` to isolate the window-host change. The final mode cut median launch time by 11.7%, working set by 12.1%, and executable size by 215,552 bytes. The [earlier host-only experiment](bench/host-only.csv) preceded slider layout reuse. Compare each experiment with its own baseline because system load varied.
+The last two columns use the same binary. The middle column passes `--hwnd` to isolate the window-host change. The final mode cut median launch time by 11.7%, working set by 12.1%, and executable size by 215,552 bytes. The [earlier host-only experiment](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/host-only.csv) preceded slider layout reuse. Compare each experiment with its own baseline because system load varied.
 
 Memory was sampled 550 ms after the first report. File decoding and size estimation run asynchronously. Neither preview completion nor conversion throughput is measured here. Large inputs can require much more memory. Startup is measured through the first successful paint report, including process creation and stdout overhead. A cold start can take longer.
 
@@ -76,7 +76,7 @@ Memory was sampled 550 ms after the first report. File decoding and size estimat
 | DPI | 2,025 µs | 1,013 µs |
 | Scale | 2,061 µs | 1,021 µs |
 
-All 102 paired bitmap comparisons, including warmups, matched byte for byte. Only active slider clicks reuse the page. Format changes and updated text still trigger layout. [Median data](bench/sliders.csv) is included.
+All 102 paired bitmap comparisons, including warmups, matched byte for byte. Only active slider clicks reuse the page. Format changes and updated text still trigger layout. [Median data](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/image-converter/bench/sliders.csv) is included.
 
 ### Verification
 

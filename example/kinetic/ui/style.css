@@ -1,0 +1,28 @@
+:root {background:#090e18;color:#edf3fb;font-family:Segoe UI;font-size:14px}
+body {margin:0 auto;max-width:1440px;padding:0 3% 20px}
+header,footer,.brand,.speed,.transport {display:flex;align-items:center;justify-content:space-between;gap:12px}
+header {padding:20px 0}
+h1 {font-size:25px;font-weight:700}
+strong {color:#76f2cb;font-size:31px}
+small {color:#96a7bf;font-size:12px;font-weight:600}
+main {display:grid;grid-template-columns:1fr 264px;gap:20px}
+section,aside {background:#111a29;border:1px solid #253247;border-radius:16px}
+section {padding:10px}
+aside {padding:20px}
+#scene {height:66vh;min-height:320px;background:#0c121e;border-radius:10px}
+.transport {padding:12px 4px 4px}
+button {border-radius:9px;padding:10px 14px;background:#1a273a;border:1px solid #324056;color:#e4efff;font-weight:600;font-size:14px;text-align:center}
+#play {width:96px;background:#76f2cb;color:#092922;border:1px solid #76f2cb}
+#meter {width:124px;height:24px}
+h2 {font-size:26px;font-weight:600;margin:5px 0 7px}
+.forms button {width:100%;text-align:left;margin-top:7px}
+.rule {height:1px;background:#2b384c;margin:18px 0}
+.setting {margin-top:9px;width:100%;text-align:left}
+.speed {margin-top:10px}
+.speed button {width:48px}
+footer {padding:16px 2px;color:#96a7bf;font-size:13px}
+@media (max-width:750px) {
+main {grid-template-columns:1fr}
+#scene {height:48vh;min-height:260px}
+body {padding:0 12px 18px}
+}

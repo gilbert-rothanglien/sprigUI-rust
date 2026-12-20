@@ -1,0 +1,18 @@
+[package]
+name = "sprig-kinetic"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[dependencies]
+sprig-native = { path = "../../native", default-features = false, features = ["reactive", "animation"] }
+windows = "0.62.2"
+
+[build-dependencies]
+sprig-compiler = { path = "../../native/compiler" }
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = "thin"
+codegen-units = 1

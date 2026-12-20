@@ -11,6 +11,14 @@ pub trait Application: 'static {
     }
     fn attach(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
     fn update(&mut self) {}
+    /// Compact host only. Return true to request timed frames after a paint.
+    #[cfg(feature = "animation")]
+    fn animating(&self) -> bool {
+        false
+    }
+    /// Advance by wall-clock time. Request a new layout via sync only if needed.
+    #[cfg(feature = "animation")]
+    fn advance(&mut self, _elapsed: std::time::Duration) {}
     fn character(&mut self, _c: char) -> bool {
         false
     }

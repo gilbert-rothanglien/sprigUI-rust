@@ -1,5 +1,7 @@
 # Comparing Sprig Native builds
 
+Generated CSV and JSON results stay local. The published reports link to the archived data at [917ca80](https://github.com/gilbert-rothanglien/sprigUI-rust/tree/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/bench).
+
 Run these commands from native/ in PowerShell with Windows x64 MSVC Rust, Node 22+ and the same installed fonts, display settings and power mode. Close other workloads. Leave SPRIG_HTML unset. Keep the four documents and linked CSS unchanged. Use the same probe and toolchain throughout.
 
 ```powershell

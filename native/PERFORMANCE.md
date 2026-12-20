@@ -1,10 +1,10 @@
 # Sprig Native release measurements
 
-See the [shared host verification](bench/milestone4/README.md), [interactive converter results](../image-converter/BENCHMARKS.md), [embedded window benchmarks](bench/milestone3/README.md), [live and embedded results](bench/milestone2/README.md), [previous optimization results](bench/RESULTS.md) and [benchmark instructions](bench/README.md).
+See the [shared host verification](bench/milestone4/README.md), [interactive converter results](../example/image-converter/BENCHMARKS.md), [embedded window benchmarks](bench/milestone3/README.md), [live and embedded results](bench/milestone2/README.md), [previous optimization results](bench/RESULTS.md) and [benchmark instructions](bench/README.md).
 
 ## Earlier renderer comparison
 
-Windows x64, 1040 × 700 logical pixels, December 19, 2026. Medians of three runs in alternating order per mode, excluding the first pair. Memory is in decimal MB. See [viewer readings](viewer-results.csv) and [Form Studio readings](studio-results.csv).
+Windows x64, 1040 × 700 logical pixels, December 19, 2026. Medians of three runs in alternating order per mode, excluding the first pair. Memory is in decimal MB. See [viewer readings](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/viewer-results.csv) and [Form Studio readings](https://github.com/gilbert-rothanglien/sprigUI-rust/blob/917ca800e0d4d2c4b3d18bcda15d5fd651cbb4b4/native/studio-results.csv).
 
 | Page | Direct2D target | Launch through first report | Rust entry through first EndDraw | Private MB | Working set MB |
 |---|---|---:|---:|---:|---:|

@@ -8,6 +8,19 @@ target/
 *.msi
 *.raw
 
+# Generated measurements. Keep benchmark sources and written reports.
+/native/*-results.csv
+/native/bench/**/*.csv
+/native/bench/**/*.json
+/example/*/bench/**/*.csv
+/example/*/bench/**/*.json
+
+# Local test captures, coverage and profiling output
+*.bgra
+*.profraw
+*.profdata
+*.tmp
+
 # Local browser profiles and logs
 *.WebView2/
 *.log
