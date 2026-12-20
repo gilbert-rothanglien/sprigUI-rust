@@ -23,3 +23,6 @@ panic = "abort"
 [build-dependencies]
 base64 = "0.23.1"
 sha2 = "0.11.3"
+
+[workspace]
+resolver = "3"
