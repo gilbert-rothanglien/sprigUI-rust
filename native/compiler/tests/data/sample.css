@@ -1,3 +1,0 @@
-article {color:#336699;display:grid;grid-template-columns:1fr 1fr}
-.absent {color:unused}
-@media(max-width:600px){article {grid-template-columns:1fr}}

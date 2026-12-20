@@ -1,6 +1,8 @@
-# Sprig UI
+# Sprig UI · WebView2 legacy branch
 
-The [Sprig Native viewer](native/README.md) opens local HTML and CSS in a separate Rust workspace. The instructions below run the interactive WebView2 application.
+This branch preserves the original Rust and WebView2 implementation. Active development continues on [Sprig Native](https://github.com/gilbert-rothanglien/sprigUI-rust/tree/main).
+
+Clone this version with `git clone --branch legacy-webview2 --single-branch https://github.com/gilbert-rothanglien/sprigUI-rust.git`.
 
 A Windows desktop framework prototype for trusted HTML, CSS and JavaScript. The included Form Studio demo renders a flower in Canvas 2D. Change a slider for a local redraw or click Shuffle for a round trip through Rust.
 
@@ -59,3 +61,6 @@ The demo fits the canvas backing store to the flower, reuses the seed path, batc
 
 Run `cargo fmt --check`, `cargo test --locked` and `cargo clippy --locked --release --all-targets -- -D warnings`. For a manual smoke test, confirm Connected appears, Shuffle changes the figure and control values, and Reset restores figure 01. Check the stacked layout by narrowing the window below 760 CSS pixels.
 
+## License
+
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only).
