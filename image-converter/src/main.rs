@@ -4,7 +4,7 @@ use codec::{OUTPUTS, Options, Preview};
 use sprig_native::{
     graphics::{Box2, Graphics},
     host::Application,
-    viewer::{Document, Page, Tables, Viewer},
+    viewer::{Click, Page, Viewer},
 };
 use std::{
     path::{Path, PathBuf},
@@ -90,15 +90,9 @@ fn display_name(path: &Path) -> String {
 }
 impl Converter {
     fn new(initial: Option<PathBuf>) -> Self {
-        let doc = Document::embedded(Tables {
-            strings: STRINGS,
-            nodes: NODES,
-            maps: MAPS,
-            widths: WIDTHS,
-        });
         let (est_tx, est_rx) = mpsc::channel();
         let mut app = Self {
-            ui: Viewer::new(doc),
+            ui: sprig_viewer(),
             source: None,
             selected: 0,
             options: Options::default(),
@@ -114,11 +108,50 @@ impl Converter {
             wake: None,
             initial,
         };
+        app.ui.set_list(
+            fields::FORMATS,
+            OUTPUTS
+                .iter()
+                .map(|&(ext, _)| (ext.to_string(), label(ext)))
+                .collect(),
+        );
         app.select(0);
         app
     }
-    fn bind(&mut self, key: &str, value: impl Into<String>) {
-        self.ui.bindings.insert(key.to_string(), value.into());
+    fn on_open(&mut self, _: Click) {
+        self.choose()
+    }
+    fn on_sample(&mut self, _: Click) {
+        self.open(None)
+    }
+    fn on_save(&mut self, _: Click) {
+        self.save()
+    }
+    fn on_format(&mut self, e: Click) {
+        self.select(e.row.unwrap())
+    }
+    fn on_compress(&mut self, _: Click) {
+        self.options.compress = !self.options.compress;
+        self.request_estimate();
+    }
+    fn start_slide(&mut self, slider: Slider, e: Click) {
+        self.drag = Some((slider, e.bounds));
+        self.slide(e.x);
+    }
+    fn on_quality(&mut self, e: Click) {
+        if self.options.compress && codec::supports_quality(self.current_ext()) {
+            self.start_slide(Slider::Quality, e);
+        }
+    }
+    fn on_dpi(&mut self, e: Click) {
+        if codec::supports_dpi(self.current_ext()) {
+            self.start_slide(Slider::Dpi, e);
+        }
+    }
+    fn on_scale(&mut self, e: Click) {
+        if self.options.compress {
+            self.start_slide(Slider::Scale, e);
+        }
     }
     fn request_estimate(&mut self) {
         self.est_gen = self.est_gen.wrapping_add(1);
@@ -209,8 +242,9 @@ impl Converter {
         self.selected = i;
         let (ext, hint) = OUTPUTS[i];
         self.ui.selected = Some(ext.to_owned());
-        self.bind("hint", hint);
-        self.bind("action", format!("Convert to {}   →", label(ext)));
+        self.ui.set_text(fields::HINT, hint);
+        self.ui
+            .set_text(fields::ACTION, format!("Convert to {}   →", label(ext)));
         if self.source.is_some() {
             self.request_estimate();
         }
@@ -230,7 +264,7 @@ impl Converter {
             Ok(_) => self.task = Some(rx),
             Err(e) => {
                 self.select(self.selected);
-                self.bind("status", e.to_string());
+                self.ui.set_text(fields::STATUS, e.to_string());
             }
         }
     }
@@ -238,8 +272,8 @@ impl Converter {
         if self.task.is_some() {
             return;
         }
-        self.bind("status", "Opening image…");
-        self.bind("action", "Loading…");
+        self.ui.set_text(fields::STATUS, "Opening image…");
+        self.ui.set_text(fields::ACTION, "Loading…");
         self.start(move || codec::preview(path).map(Done::Opened));
     }
     fn choose(&mut self) {
@@ -283,18 +317,21 @@ impl Converter {
             .to_string_lossy()
             .to_ascii_lowercase();
         if suffix != ext && !matches!((ext, suffix.as_str()), ("jpg", "jpeg") | ("tiff", "tif")) {
-            self.bind(
-                "status",
+            self.ui.set_text(
+                fields::STATUS,
                 format!("Please use a .{ext} filename for this format."),
             );
             return;
         }
         if file.exists() {
-            self.bind("status", "That name already exists. Save with a new name.");
+            self.ui.set_text(
+                fields::STATUS,
+                "That name already exists. Save with a new name.",
+            );
             return;
         }
-        self.bind("action", "Converting…");
-        self.bind("status", "Writing a new file…");
+        self.ui.set_text(fields::ACTION, "Converting…");
+        self.ui.set_text(fields::STATUS, "Writing a new file…");
         let options = self.options;
         self.start(move || {
             let image = codec::read(input.as_deref())?;
@@ -463,8 +500,9 @@ impl Application for Converter {
         if let Some(res) = task_result {
             let (ext, hint) = OUTPUTS[self.selected];
             self.ui.selected = Some(ext.to_owned());
-            self.bind("hint", hint);
-            self.bind("action", format!("Convert to {}   →", label(ext)));
+            self.ui.set_text(fields::HINT, hint);
+            self.ui
+                .set_text(fields::ACTION, format!("Convert to {}   →", label(ext)));
             match res {
                 Ok(Done::Opened(preview)) => {
                     let sample = preview.source.is_none();
@@ -473,9 +511,10 @@ impl Application for Converter {
                         .as_deref()
                         .map(display_name)
                         .unwrap_or_else(|| "Dusk.svg   ·   Sample".into());
-                    self.bind("filename", name);
-                    self.bind(
-                        "details",
+                    self.ui.set_text(fields::FILENAME, name);
+                    self.ui.show(fields::HAS_DETAILS, true);
+                    self.ui.set_text(
+                        fields::DETAILS,
                         format!(
                             "{} × {} px   /   {}",
                             preview.w,
@@ -483,8 +522,8 @@ impl Application for Converter {
                             size(preview.bytes)
                         ),
                     );
-                    self.bind(
-                        "status",
+                    self.ui.set_text(
+                        fields::STATUS,
                         if sample {
                             "Sample loaded. Try a conversion or choose your own image."
                         } else {
@@ -494,12 +533,12 @@ impl Application for Converter {
                     self.source = Some(preview);
                     self.request_estimate();
                 }
-                Ok(Done::Saved(path, bytes)) => self.bind(
-                    "status",
+                Ok(Done::Saved(path, bytes)) => self.ui.set_text(
+                    fields::STATUS,
                     format!("Saved {}   ·   {}", display_name(&path), size(bytes)),
                 ),
-                Err(err) => self.bind(
-                    "status",
+                Err(err) => self.ui.set_text(
+                    fields::STATUS,
                     format!(
                         "Could not process the image. {}",
                         err.chars().take(140).collect::<String>()
@@ -518,8 +557,10 @@ impl Application for Converter {
         self.open(Some(p));
     }
     fn relayout_on_click(&self) -> bool {
-        // Sliders are painted over fixed CSS boxes. Their values never alter the DOM.
-        self.drag.is_none()
+        self.ui.needs_layout()
+    }
+    fn relayout_on_update(&self) -> bool {
+        self.ui.needs_layout()
     }
     fn layout(&self, g: &Graphics, w: u32, h: f32) -> WinResult<Page> {
         self.ui.layout(g, w, h)
@@ -572,40 +613,7 @@ impl Application for Converter {
         if self.task.is_some() {
             return;
         }
-        let ext = self.current_ext();
-        match self.ui.hit(page, x, y) {
-            Some("open" | "preview") => self.choose(),
-            Some("sample") => self.open(None),
-            Some("save") => self.save(),
-            Some("compress") => {
-                self.options.compress = !self.options.compress;
-                self.request_estimate();
-            }
-            Some("quality") if self.options.compress && codec::supports_quality(ext) => {
-                if let Some(b) = self.ui.bounds(page, "quality") {
-                    self.drag = Some((Slider::Quality, b));
-                    self.slide(x);
-                }
-            }
-            Some("dpi") if codec::supports_dpi(ext) => {
-                if let Some(b) = self.ui.bounds(page, "dpi") {
-                    self.drag = Some((Slider::Dpi, b));
-                    self.slide(x);
-                }
-            }
-            Some("scale") if self.options.compress => {
-                if let Some(b) = self.ui.bounds(page, "scale") {
-                    self.drag = Some((Slider::Scale, b));
-                    self.slide(x);
-                }
-            }
-            Some(id) => {
-                if let Some(index) = OUTPUTS.iter().position(|(key, _)| *key == id) {
-                    self.select(index)
-                }
-            }
-            None => {}
-        }
+        sprig_click!(self, page, x, y);
     }
     fn paint(&self, g: &Graphics, page: &Page, h: f32) -> WinResult<()> {
         self.ui.draw(g, page, h);

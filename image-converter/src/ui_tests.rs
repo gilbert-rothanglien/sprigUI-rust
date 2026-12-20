@@ -117,3 +117,121 @@ fn slider_layout_equivalence() {
         println!("slider,{name},{},{}", samples[0][15], samples[1][15]);
     }
 }
+
+// Use this same body against the baseline to compare format changes.
+#[test]
+fn format_frames() {
+    let (g, bitmap) = Graphics::mapped_bitmap(1040, 700).unwrap();
+    let mut app = Converter::new(None);
+    app.source = Some(codec::preview(None).unwrap());
+    let mut page = app.layout(&g, 1040, 700.).unwrap();
+    let mut frame = vec![0u8; 1040 * 700 * 4];
+    let mut times = Vec::new();
+    for i in 0..75 {
+        let index = (i + 1) % OUTPUTS.len();
+        let b = app.ui.bounds(&page, OUTPUTS[index].0).unwrap();
+        let start = Instant::now();
+        app.click(&page, b.x + b.w / 2., b.y + b.h / 2.);
+        assert_eq!(app.current_ext(), OUTPUTS[index].0);
+        if app.relayout_on_click() {
+            page = app.layout(&g, 1040, 700.).unwrap();
+        }
+        let layout = start.elapsed();
+        app.paint(&g, &page, 700.).unwrap();
+        if i >= 15 {
+            times.push((layout.as_micros(), start.elapsed().as_micros()));
+        }
+        if i < 15 {
+            unsafe {
+                bitmap
+                    .CopyPixels(std::ptr::null(), 1040 * 4, &mut frame)
+                    .unwrap();
+            }
+            if let Some(dir) = std::env::var_os("SPRIG_FRAMES") {
+                std::fs::write(PathBuf::from(dir).join(format!("{index}.bgra")), &frame).unwrap();
+            }
+        }
+    }
+    times.sort_unstable();
+    let layout = times[30].0;
+    times.sort_unstable_by_key(|t| t.1);
+    println!("formats,{layout},{}", times[30].1);
+}
+
+#[test]
+fn conditional_rows_and_dirty_state() {
+    let (g, _) = Graphics::mapped_bitmap(1040, 700).unwrap();
+    let mut ui = sprig_viewer();
+    ui.set_text(fields::DETAILS, "640 x 480");
+    ui.show(fields::HAS_DETAILS, true);
+    let items = || {
+        vec![
+            ("one".into(), "First".into()),
+            ("two".into(), "Second".into()),
+        ]
+    };
+    ui.set_list(fields::FORMATS, items());
+    let page = ui.layout(&g, 1040, 700.).unwrap();
+    ui.set_text(fields::DETAILS, "640 x 480");
+    ui.show(fields::HAS_DETAILS, true);
+    ui.set_list(fields::FORMATS, items());
+    assert!(!ui.needs_layout());
+    let second = ui.bounds(&page, "two").unwrap();
+    assert_eq!(
+        ui.event(&page, second.x + 1., second.y + 1.).unwrap().row,
+        Some(1)
+    );
+    assert!(ui.bounds(&page, "details").unwrap().w > 0.);
+    ui.show(fields::HAS_DETAILS, false);
+    ui.set_list(fields::FORMATS, vec![]);
+    assert!(ui.needs_layout());
+    let empty = ui.layout(&g, 1040, 700.).unwrap();
+    for id in ["details", "one", "two"] {
+        assert!(ui.bounds(&empty, id).is_none());
+    }
+    let mut reversed = items();
+    reversed.reverse();
+    ui.set_list(fields::FORMATS, reversed);
+    let page = ui.layout(&g, 1040, 700.).unwrap();
+    let first = ui.bounds(&page, "two").unwrap();
+    assert_eq!(
+        ui.event(&page, first.x + 1., first.y + 1.).unwrap().row,
+        Some(0)
+    );
+}
+
+#[test]
+fn changed_text_matches_fresh_layout() {
+    let (g, bitmap) = Graphics::mapped_bitmap(1040, 700).unwrap();
+    let mut app = Converter::new(None);
+    let frame = |ui: &Viewer, width| {
+        let page = ui.layout(&g, width, 700.).unwrap();
+        ui.paint(&g, &page, 700.).unwrap();
+        let mut bytes = vec![0; 1040 * 700 * 4];
+        unsafe {
+            bitmap
+                .CopyPixels(std::ptr::null(), 1040 * 4, &mut bytes)
+                .unwrap();
+        }
+        bytes
+    };
+    for (width, text) in [
+        (1040, "Ready"),
+        (
+            1040,
+            "This is a longer message that should wrap across multiple lines as the available width changes. More text for testing wrapping.",
+        ),
+        (1040, ""),
+        (880, "Test ✓"),
+        (1040, "Ready"),
+    ] {
+        let mut fresh = Converter::new(None);
+        fresh.ui.set_text(fields::HINT, text);
+        app.ui.set_text(fields::HINT, text);
+        assert!(
+            frame(&app.ui, width) == frame(&fresh.ui, width),
+            "stale layout for {text}"
+        );
+        assert!(!app.relayout_on_update());
+    }
+}

@@ -11,6 +11,9 @@ pub trait Application: 'static {
     }
     fn attach(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
     fn update(&mut self) {}
+    fn relayout_on_update(&self) -> bool {
+        true
+    }
     fn file_dropped(&mut self, _path: std::path::PathBuf) {}
     fn relayout_on_click(&self) -> bool {
         false
@@ -71,7 +74,9 @@ pub fn run<A: Application>(
         }
         if let Event::UserEvent(()) = event {
             app.update();
-            page = None;
+            if app.relayout_on_update() {
+                page = None;
+            }
             window.request_redraw();
             return;
         }

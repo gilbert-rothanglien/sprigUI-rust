@@ -38,6 +38,8 @@ This is a prototype with a [documented subset of HTML and CSS](native/README.md#
 
 Start with the [interactive guide](docs/interactive.md) and the [image converter](image-converter/README.md). Edit [the converter HTML](image-converter/ui/index.html) and [stylesheet](image-converter/ui/style.css), then rebuild. The [Rust application](image-converter/src/main.rs) handles controls, rendering the preview, and dispatching codec work.
 
+The opt-in [reactive build](docs/interactive.md#binding-rules) compiles text bindings, conditional elements, repeated rows and click handlers into Rust. Sprig Convert generates its format buttons from the codec list and reuses layout across text changes.
+
 For a read-only page, [package a single HTML file](native/README.md#package-a-single-page) with `SPRIG_HTML`. The sample converter has a separate manifest and lockfile to keep image codecs out of the framework workspace.
 
 ## Benchmarks
@@ -48,6 +50,8 @@ Windows x64 release builds, 1040 × 700 logical pixels, software rendering. Time
 | --- | ---: | ---: | ---: |
 | [Embedded journal](native/bench/milestone3/README.md), standalone host milestone | 70.86 → 44.74 ms | 31.31 → 22.66 MB | 606 → 428 KB |
 | [Sprig Convert](image-converter/BENCHMARKS.md), interactive host milestone | 115.97 → 102.38 ms | 45.72 → 40.17 MB | 15.57 → 15.35 MB |
+
+The [reactive converter benchmark](image-converter/BENCHMARKS.md#reactive-converter) compares the next release profile with the compact converter. Format switches took 2.008 → 1.087 ms through paint. The executable shrank by 76,800 bytes and warm launch time was effectively unchanged.
 
 These rows describe different workloads. The converter includes image codecs and decodes a 1440 × 960 SVG on a worker. Its first frame can precede the preview and estimated output size. Memory readings are snapshots, not peak limits. Hardware, DPI, file cache state and concurrent work affect the results.
 

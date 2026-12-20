@@ -1,8 +1,54 @@
 # Sprig Convert benchmarks
 
+## Reactive converter
+
+The final build uses `opt-level="z"` for Sprig Convert and Sprig Native. Codec dependencies keep their existing settings. The [startup measurements](bench/reactive.csv) passed the unchanged size, memory and startup checks. Seven paired warm launches produced these medians.
+
+| Metric | Previous converter | Reactive, final profile |
+| --- | ---: | ---: |
+| Click through layout | 942 µs | 96 µs |
+| Click through paint | 2,008 µs | 1,087 µs |
+| Process launch | 107.53 ms | 107.47 ms |
+| Rust entry to first frame | 42.57 ms | 43.24 ms |
+| Working set | 42,455,040 B | 42,528,768 B |
+| Private bytes | 21,078,016 B | 21,319,680 B |
+| Executable | 15,350,784 B | 15,273,984 B |
+
+The [paired format test](bench/formats.csv) measured 89.8% less time through layout and 45.9% less time through paint. All 120 paired format frames matched byte for byte. All 102 slider comparisons and the separate desktop window comparison passed. Updates still redraw the visible page. Structural changes still rebuild the tree.
+
+Warm launch times were effectively unchanged. The excluded first launch took 112.73 ms for the baseline and 2,170.03 ms for the new executable. The latter reported 42.26 ms inside Rust. The cause of the additional time is unknown. This run cannot establish a cold-start improvement.
+
+### Original profile experiment
+
+The previous compact converter at [30ce88c](https://github.com/gilbert-rothanglien/sprigUI-rust/commit/30ce88c) provides the baseline. Both versions use the same stylesheet, sample, codecs, format order and 1040 × 700 software surface. The reactive template expands one button over all 15 output formats. The earlier release settings produced these [format timings](bench/formats-balanced.csv) and [process measurements](bench/reactive-balanced.csv).
+
+| Median | Previous converter | Reactive, original profile |
+| --- | ---: | ---: |
+| Click through layout | 924 µs | 92 µs |
+| Click through paint | 1,980 µs | 1,106 µs |
+| Process launch | 108.80 ms | 113.75 ms |
+| Rust entry to first frame | 44.17 ms | 45.77 ms |
+| Working set | 42,450,944 B | 42,590,208 B |
+| Private bytes | 21,291,008 B | 21,372,928 B |
+| Executable | 15,350,784 B | 15,357,952 B |
+
+The original profile missed the no-growth check by 7,168 bytes. Each test process selects every format once as warmup, then times 60 switches without concurrent encoding. The table reports the median of seven process medians per build after one excluded pair. Each process uses the upper middle sample of 60. Each pair compares one complete bitmap per format by SHA-256, including the warmup pair. All 120 comparisons matched. The process test alternates launch order and samples memory 550 ms after the first frame. It does not wait for the preview or measure peak memory.
+
+### Repeat the reactive comparison
+
+Build both release binaries with locked dependencies, keeping the baseline in a separate checkout. Place them under `image-converter/target/compare` as `reactive-old.exe` and `reactive-new.exe`. Copy only the `format_frames` test from [ui_tests.rs](src/ui_tests.rs) into the baseline test module. Run `cargo test --release --locked --no-run` inside each converter directory and copy the two reported test executables into the same comparison directory as `oldtest.exe` and `newtest.exe`.
+
+```powershell
+./image-converter/compare-formats.ps1 -Pairs 7
+./image-converter/compare.ps1 -Reactive -Pairs 7
+cargo test --locked --no-default-features --features reactive --test reactive
+```
+
+## Earlier compact host milestone
+
 The baseline is the converter built from [49710ad](https://github.com/gilbert-rothanglien/sprigUI-rust/commit/49710ad) with its Tao window host. The candidate uses the same HTML, CSS, sample image, codecs and options. The compact host handles mouse capture, scrolling, dropped file paths, window resizing and worker notifications. It keeps input methods enabled for native file dialogs.
 
-## Startup and memory
+### Startup and memory
 
 Windows x64 MSVC release builds. The [benchmark script](compare.ps1) rotates three launches per round. Round zero warms each mode and is excluded. These are medians of seven measured rounds using the bundled 1440 × 960 Dusk SVG in a default 1040 × 700 logical window. See [all launches](bench/startup.csv).
 
@@ -18,7 +64,7 @@ The last two columns use the same binary. The middle column passes `--hwnd` to i
 
 Memory was sampled 550 ms after the first report. File decoding and size estimation run asynchronously. Neither preview completion nor conversion throughput is measured here. Large inputs can require much more memory. Startup is measured through the first successful paint report, including process creation and stdout overhead. A cold start can take longer.
 
-## Slider click to paint
+### Slider click to paint
 
 [Release test](src/ui_tests.rs) timings in microseconds use the same converter and decoded sample for both strategies. The test alternates which path runs first, discards three warmup pairs, and reports medians of 31 pairs per slider. Rendering uses a full-resolution mapped bitmap. Pixel readback and file encoding are outside the timed section.
 
@@ -30,15 +76,15 @@ Memory was sampled 550 ms after the first report. File decoding and size estimat
 
 All 102 paired bitmap comparisons, including warmups, matched byte for byte. Only active slider clicks reuse the page. Format changes and updated text still trigger layout. [Median data](bench/sliders.csv) is included.
 
-## Verification
+### Verification
 
 The control test exercises asynchronous preview loading, estimation, all 15 format selections, quality, DPI, scale, compression and the file-drop callback. Codec tests write and reopen each format and convert it to WebP. They also check overwrite protection and invalid input. Native file-picker interaction and OS drag initiation require separate manual testing.
 
 The temporary window test compares the loaded sample and controls on the HWND and mapped rendering paths at four size/DPI settings and three scroll positions each. One early run differed by 10 pixels at 144 DPI after scrolling. The cause was not established. Twelve sequential reruns and both final release test runs matched exactly. No pixel tolerance was added.
 
-## Reproduce
+### Reproduce the earlier host comparison
 
-Use a disposable sibling checkout for the baseline. From the repository root in PowerShell, with an idle interactive desktop and unchanged display settings, run the following.
+Run these historical commands at commit `30ce88c`. Use a disposable sibling checkout for the baseline. From the repository root in PowerShell, with an idle interactive desktop and unchanged display settings, run the following.
 
 ```powershell
 git worktree add --detach ../sprig-baseline 49710ad

@@ -27,7 +27,9 @@ pub struct Document {
 #[derive(Clone, Copy)]
 pub struct Element<'a> {
     doc: &'a Document,
-    index: usize,
+    pub(super) index: usize,
+    #[cfg(feature = "reactive")]
+    pub(super) row: Option<(u16, usize)>,
     pub width: u32,
     styles: &'a [u16],
 }
@@ -53,6 +55,8 @@ impl Document {
             return Element {
                 doc: self,
                 index: 0,
+                #[cfg(feature = "reactive")]
+                row: None,
                 width,
                 styles: &doc.variants[idx].1,
             };
@@ -65,6 +69,8 @@ impl Document {
         Element {
             doc: self,
             index: 0,
+            #[cfg(feature = "reactive")]
+            row: None,
             width,
             styles: self.tables.widths[idx].1,
         }
@@ -98,6 +104,10 @@ impl<'a> Element<'a> {
             .iter()
             .find(|(k, _)| self.doc.string(*k) == key)
             .map(|(_, v)| self.doc.string(*v))
+    }
+    #[cfg(feature = "reactive")]
+    pub(super) fn at(self, index: usize) -> Self {
+        Self { index, ..self }
     }
     pub fn tag(self) -> &'a str {
         self.doc.string(self.doc.row(self.index)[2])

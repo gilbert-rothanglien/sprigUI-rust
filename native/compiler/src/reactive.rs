@@ -1,0 +1,136 @@
+use crate::Image;
+use std::{collections::BTreeMap, fmt::Write};
+
+fn name(s: &str) -> Result<&str, String> {
+    if !s.starts_with(|c: char| c.is_ascii_lowercase())
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(format!("expected a lowercase identifier, got {s:?}"));
+    }
+    Ok(s)
+}
+
+impl Image {
+    /// Generate one dependency record per DOM node. Zero denotes no directive.
+    pub fn reactive_rust(&self) -> Result<String, String> {
+        let mut source = self.rust();
+        let mut slots = BTreeMap::new();
+        let mut clicks = BTreeMap::new();
+        // [text slot, visibility flag, row source, handler, flags].
+        // Flag 1 binds the row key, flag 2 suppresses a literal {field} fallback.
+        let mut plan = vec![[0u16; 5]; self.nodes.len()];
+        let mut scope = None;
+        for (i, &[_, end, tag, _, attrs]) in self.nodes.iter().enumerate() {
+            if tag == 0 {
+                continue;
+            }
+            if scope.is_some_and(|(limit, _)| i >= limit) {
+                scope = None;
+            }
+            let attr = |k: &str| {
+                self.maps[attrs as usize]
+                    .iter()
+                    .find(|(a, _)| self.strings[*a as usize] == k)
+                    .map(|(_, v)| self.strings[*v as usize].as_str())
+            };
+            let mut slot = |s: &str, kind: &'static str| -> Result<u16, String> {
+                let key = name(s)?.to_owned();
+                let next = slots.len() + 1;
+                if next >= u16::MAX as usize {
+                    return Err("too many bindings".into());
+                }
+                let (id, prior) = *slots.entry(key).or_insert((next as u16, kind));
+                if kind != prior {
+                    return Err(format!("conflicting types for {s}"));
+                }
+                Ok(id)
+            };
+            if let Some(expr) = attr("for").filter(|_| {
+                self.strings[tag as usize] != "label" && self.strings[tag as usize] != "output"
+            }) {
+                if !expr.contains(" in ") {
+                    return Err(format!("expected 'item in list', got {expr:?}"));
+                }
+                if self.strings[tag as usize] == "body" || self.strings[tag as usize] == "html" {
+                    return Err("cannot repeat the document root".into());
+                }
+                if scope.is_some() {
+                    return Err("nested lists are unsupported".into());
+                }
+                let (item, list) = expr.split_once(" in ").unwrap();
+                scope = Some((end as usize, name(item)?));
+                plan[i][2] = slot(list, "List")?;
+            }
+            if let Some(key) = attr("if") {
+                plan[i][1] = slot(key, "Flag")?;
+            }
+            if let Some(method) = attr("on:click") {
+                let next = clicks.len() as u16 + 1;
+                plan[i][3] = *clicks.entry(name(method)?).or_insert(next);
+            }
+            if let Some((_, item)) = scope
+                && attr("id") == Some(format!("{{{item}.key}}").as_str())
+            {
+                plan[i][4] = 1;
+            }
+            let mut binding = attr("data-bind");
+            if end as usize == i + 2 {
+                let text = self.strings[self.nodes[i + 1][3] as usize].trim();
+                if let Some(key) = text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                    if binding.is_some() {
+                        return Err("duplicate binding".into());
+                    }
+                    plan[i][4] |= 2;
+                    binding = Some(key);
+                }
+            }
+            if let Some(key) = binding {
+                plan[i][0] = if scope.is_some_and(|(_, item)| item == key) {
+                    u16::MAX
+                } else {
+                    slot(key, "Text")?
+                };
+            }
+        }
+        let mut uses = vec![0u16; slots.len() + 1];
+        for &[id, ..] in &plan {
+            if id != 0 && id != u16::MAX {
+                uses[id as usize] += 1;
+            }
+        }
+        writeln!(source, "static PLAN:&[[u16;5]]=&{plan:?};pub mod fields {{").unwrap();
+        for (key, (id, kind)) in &slots {
+            writeln!(
+                source,
+                "pub const {}:sprig_native::viewer::{kind}=sprig_native::viewer::{kind}({id});",
+                key.to_ascii_uppercase()
+            )
+            .unwrap();
+        }
+        writeln!(source,"}} fn sprig_viewer()->sprig_native::viewer::Viewer{{use sprig_native::viewer::*; Viewer::compiled(Tables{{strings:STRINGS,nodes:NODES,maps:MAPS,widths:WIDTHS}},PLAN,&{uses:?})}}").unwrap();
+        source.push_str("#[allow(unused_macros)] macro_rules! sprig_click { ($app:ident,$page:expr,$x:expr,$y:expr)=>{if let Some(event)=$app.ui.event($page,$x,$y){match event.handler{");
+        for (method, id) in clicks {
+            write!(source, "{id}=>$app.on_{method}(event),").unwrap();
+        }
+        source.push_str("_=>{} }}}; }");
+        Ok(source)
+    }
+}
+
+#[test]
+fn validates_directives() {
+    for html in [
+        r#"<p on:click="go()"></p>"#,
+        r#"<p if="a">{a}</p>"#,
+        r#"<div for="a in items"><p for="b in more"></p></div>"#,
+    ] {
+        assert!(crate::compile(html).reactive_rust().is_err());
+    }
+    let src = crate::compile(r#"<p>{count}</p><button on:click="go">{count}</button>"#)
+        .reactive_rust()
+        .unwrap();
+    assert_eq!(src.matches("const COUNT:").count(), 1);
+    assert!(src.contains("on_go(event)"));
+}

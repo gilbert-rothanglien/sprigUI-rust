@@ -1,0 +1,128 @@
+use super::{Document, Tables, Viewer, document::Element};
+use crate::graphics::Box2;
+use std::cell::{Cell, RefCell};
+use taffy::NodeId;
+
+#[derive(Clone, Copy)]
+pub struct Text(pub u16);
+#[derive(Clone, Copy)]
+pub struct Flag(pub u16);
+#[derive(Clone, Copy)]
+pub struct List(pub u16);
+pub struct Click {
+    pub handler: u16,
+    pub row: Option<usize>,
+    pub x: f32,
+    pub y: f32,
+    pub bounds: Box2,
+}
+
+#[derive(Default, PartialEq)]
+enum Value {
+    #[default]
+    Unset,
+    Label(String),
+    Show(bool),
+    Rows(Vec<(String, String)>),
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    plan: &'static [[u16; 5]],
+    uses: &'static [u16],
+    values: Vec<Value>,
+    pub dirty: Vec<Cell<bool>>,
+    pub rebuild: Cell<bool>,
+    // A slot can feed several text leaves. Missing or inline leaves need a rebuild.
+    pub leaves: RefCell<Vec<(u16, usize, NodeId)>>,
+    pub cache: RefCell<Option<super::render::Cache>>,
+}
+impl State {
+    pub fn record(&self, n: Element) -> [u16; 5] {
+        self.plan.get(n.index).copied().unwrap_or_default()
+    }
+    pub fn active(&self) -> bool {
+        !self.plan.is_empty()
+    }
+    pub fn uses(&self, id: u16) -> usize {
+        self.uses[id as usize] as usize
+    }
+    fn rows(&self, id: u16) -> &[(String, String)] {
+        match self.values.get(id as usize) {
+            Some(Value::Rows(items)) => items,
+            _ => &[],
+        }
+    }
+    pub fn key<'a>(&'a self, n: Element<'a>) -> Option<&'a str> {
+        if self.record(n)[4] & 1 != 0 {
+            let (list, i) = n.row?;
+            return Some(&self.rows(list)[i].0);
+        }
+        n.attr("id")
+    }
+    pub fn label(&self, n: Element) -> Option<&str> {
+        let slot = self.record(n)[0];
+        if slot == u16::MAX {
+            let (list, i) = n.row?;
+            return Some(&self.rows(list)[i].1);
+        }
+        match self.values.get(slot as usize) {
+            Some(Value::Label(s)) => Some(s),
+            _ if self.record(n)[4] & 2 != 0 => Some(""),
+            _ => None,
+        }
+    }
+    pub fn visible(&self, n: Element) -> bool {
+        let flag = self.record(n)[1];
+        flag == 0 || matches!(self.values[flag as usize], Value::Show(true))
+    }
+    pub fn expand<'a>(&self, n: Element<'a>) -> impl Iterator<Item = Element<'a>> + use<'a> {
+        let list = self.record(n)[2];
+        let count = if !self.visible(n) {
+            0
+        } else if list == 0 {
+            1
+        } else {
+            self.rows(list).len()
+        };
+        (0..count).map(move |i| {
+            let mut child = n;
+            if list != 0 {
+                child.row = Some((list, i));
+            }
+            child
+        })
+    }
+    fn change(&mut self, id: u16, value: Value, structural: bool) {
+        let index = id as usize;
+        if self.values[index] != value {
+            self.values[index] = value;
+            self.dirty[index].set(true);
+            if structural {
+                self.rebuild.set(true);
+            }
+        }
+    }
+}
+impl Viewer {
+    pub fn compiled(tables: Tables, plan: &'static [[u16; 5]], uses: &'static [u16]) -> Self {
+        let mut ui = Self::new(Document::embedded(tables));
+        ui.state.plan = plan;
+        ui.state.uses = uses;
+        ui.state.values.resize_with(uses.len(), Value::default);
+        ui.state.dirty.resize_with(uses.len(), Cell::default);
+        ui
+    }
+    pub fn set_text(&mut self, id: Text, value: impl Into<String>) {
+        self.state.change(id.0, Value::Label(value.into()), false);
+    }
+    pub fn show(&mut self, id: Flag, visible: bool) {
+        self.state.change(id.0, Value::Show(visible), true);
+    }
+    pub fn set_list(&mut self, id: List, rows: Vec<(String, String)>) {
+        self.state.change(id.0, Value::Rows(rows), true);
+    }
+    pub fn needs_layout(&self) -> bool {
+        self.state.dirty.iter().any(Cell::get)
+    }
+}

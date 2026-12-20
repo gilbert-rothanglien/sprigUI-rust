@@ -202,7 +202,9 @@ unsafe extern "system" fn procedure<A: Application>(
                 with_window::<A>(|s| {
                     DEFERRED.set(false);
                     s.viewer.update();
-                    s.page = None;
+                    if s.viewer.relayout_on_update() {
+                        s.page = None;
+                    }
                     InvalidateRect(hwnd, null(), 0);
                 });
             }

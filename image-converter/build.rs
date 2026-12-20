@@ -11,7 +11,7 @@ fn main() {
     );
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("convert.rs"),
-        page.rust(),
+        page.reactive_rust().unwrap(),
     )
     .unwrap();
 }

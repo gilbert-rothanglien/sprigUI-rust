@@ -2,3 +2,4 @@
 mod css;
 mod tree;
 pub use tree::{Image, compile, compile_file};
+mod reactive;

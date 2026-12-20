@@ -39,6 +39,8 @@ fn color(c: u32, a: f32) -> D2D1_COLOR_F {
     }
 }
 pub struct Graphics {
+    #[cfg(feature = "reactive")]
+    pub(crate) generation: usize,
     factory: ID2D1Factory,
     surface: ID2D1RenderTarget,
     ink: ID2D1SolidColorBrush,
@@ -132,6 +134,12 @@ impl Graphics {
         unsafe {
             let ink = surface.CreateSolidColorBrush(&color(0, 1.), None)?;
             Ok(Self {
+                #[cfg(feature = "reactive")]
+                generation: {
+                    use std::sync::atomic::{AtomicUsize, Ordering};
+                    static NEXT: AtomicUsize = AtomicUsize::new(1);
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                },
                 factory,
                 write,
                 surface,

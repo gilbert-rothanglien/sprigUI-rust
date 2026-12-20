@@ -1,13 +1,22 @@
-param([int]$Pairs=7,[string]$Document='', [string]$Report='startup')
+param([int]$Pairs=7,[string]$Document='', [string]$Report='startup',[switch]$Reactive)
 $ErrorActionPreference='Stop'
 if ($Pairs -lt 3 -or $Pairs%2 -eq 0 -or $Report -notmatch '^\w+$') { throw 'Use an odd count >=3 and a simple report name' }
 $dir=Join-Path $PSScriptRoot 'target/compare'
 $names='before','hwnd','after'
+if ($Reactive) {
+    $names='reactive-old','reactive-new'
+    if ($Report -eq 'startup') { $Report='reactive' }
+}
 $rows=foreach ($i in 0..$Pairs) {
     # Rotate the first launch and reverse direction on alternate rounds.
-    foreach ($j in 0..2) {
-        $mode=$names[($i+$(if ($i%2) {2-$j} else {$j}))%3]
-        $exe=if ($mode -eq 'before') {'before.exe'} else {'after.exe'}
+    for ($j=0; $j -lt $names.Count; $j++) {
+        if ($Reactive) {
+            $mode=$names[($i+$j)%2]
+            $exe="$mode.exe"
+        } else {
+            $mode=$names[($i+$(if ($i%2) {2-$j} else {$j}))%3]
+            $exe=if ($mode -eq 'before') {'before.exe'} else {'after.exe'}
+        }
         $file=Get-Item (Join-Path $dir $exe)
         $info=[Diagnostics.ProcessStartInfo]::new($file.FullName)
         $info.UseShellExecute=$false
@@ -38,6 +47,11 @@ foreach ($metric in 'RustMs','LaunchMs','PrivateBytes','WorkingSet','ExeBytes') 
         $samples[[int][Math]::Floor($Pairs/2)].$metric
     }
     $limit=if($metric.EndsWith('Ms')){1.10}elseif($metric -eq 'ExeBytes'){1.00}else{1.05}
+    if ($Reactive) {
+        [pscustomobject]@{Metric=$metric;Before=$v[0];Reactive=$v[1]}
+        $bad=$bad -or $v[1] -gt $v[0]*$limit
+        continue
+    }
     $bad=$bad -or $v[2] -gt $v[0]*$limit
     [pscustomobject]@{Metric=$metric;Before=$v[0];CompactHwnd=$v[1];CompactBitmap=$v[2]}
 }
