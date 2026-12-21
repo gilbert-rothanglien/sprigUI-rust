@@ -6,7 +6,137 @@ The [image converter](../example/image-converter) is the working example. Its ap
 
 Enable the `animation` feature alongside `reactive` with default features disabled. In the compact host, implement `Application::animating` and `Application::advance`. Return true from `animating` during playback. Advance simulation using the elapsed `Duration` and draw in `paint`. See [Kinetic](../example/kinetic/src/main.rs).
 
-The host requests timer events at 15 ms intervals while playing, stops the timer after a paused frame and suspends it on minimize. Scheduling depends on Windows and application load. The timer is independent of monitor refresh. Update only the overlay when possible, passing its bounds to `Viewer::draw_dirty`. Changes to generated state still trigger layout when needed.
+The compact host reads the current monitor's nominal refresh rate, updates it on window moves and display changes, and schedules one frame at a time with a high-resolution waitable timer. It skips missed deadlines after stalls and suspends the clock on pause or minimize. When the monitor rate is unavailable it uses 60 Hz. Older systems can fall back to a window timer. Refresh-aware pacing does not guarantee vsync or a particular display rate. Update only the overlay when possible, passing its bounds to `Viewer::draw_dirty`. Changes to generated state still trigger layout when needed.
+
+## CSS transitions and keyframes
+
+For embedded pages, enable `reactive` and `animation`, then emit Rust with `reactive_rust()`. Give animated boxes fixed, unique HTML IDs. The compiler resolves selectors before emitting numeric tracks. Unused keyframes add no runtime tracks.
+
+```css
+#save {background-color:#204060; border-radius:6px;
+       transition:background-color 180ms ease-out, border-radius 200ms linear}
+#save:hover {background-color:#307080; border-radius:14px}
+@keyframes pulse {
+    from, to {background-color:#76f2cb}
+    50% {background-color:#85cfff}
+}
+#badge {animation:pulse 3s ease-in-out infinite}
+```
+
+Add these methods to the compact application's `Application` implementation. In a continuously animating app, combine this clock with your simulation as in [Kinetic](../example/kinetic/src/main.rs).
+
+```rust
+fn pointer(&mut self, page: &Page, x: f32, y: f32) -> bool {
+    self.ui.hover(page, x, y)
+}
+fn animating(&self) -> bool { self.ui.motion_running(true) }
+fn advance(&mut self, dt: std::time::Duration) {
+    self.ui.advance_motion(dt, true);
+}
+```
+
+- The supported paint properties are `background-color`, `border-color` and `border-radius`. Use hex RGB colors and integer pixel radii. Provide a base background or border and a nonzero border width when animating a border.
+- Use a property or animation name followed by a positive duration in seconds or milliseconds. Optional timing keywords are `linear`, `ease`, `ease-in`, `ease-out` and `ease-in-out`. A second time is the delay. Keyframes support positive integer repeats or `infinite`, `alternate` and `forwards`. Include both endpoints for each property.
+- Transitions respond to terminal `:hover` selectors and changes to the viewer's selected background or border. On interruption the next transition starts at the displayed value. Passing false to the clock methods pauses keyframes while allowing transitions to finish.
+- The basic paint tracks exclude animated layout, per-row animation and longhand timing declarations. Use separate elements for tracks that would compete for one property.
+
+## Sprig Motion Core
+
+Enable `motion-core` on `sprig-native` with default features disabled. This includes `transforms` and adds no dependencies. Leave it off for CSS-only apps. The Rust timeline uses the existing animation clock and needs no JavaScript.
+
+```rust
+use sprig_native::motion::{Ease, Timeline, Tween};
+
+let wave = Timeline::new()
+    .stagger(".tile", 0.003, Tween::new()
+        .rotation(90.).scale(0.7).duration(0.86).ease(Ease::BackOut))
+    .at(0.15, "#cover", Tween::new()
+        .rotate_y(22.).y(-8.).duration(1.25).ease(Ease::Smooth))
+    .to("#cover", Tween::new().rotation(-7.).duration(0.6))
+    .forever().yoyo(true);
+ui.set_timeline(wave)?.play();
+```
+
+Attach one timeline per viewer. Binding resolves simple IDs and classes against the source document once. A missing target returns an error and leaves the old timeline intact. Instances of a repeated template share their source target. Independent keyed row selection is unsupported.
+
+- Use `to` for sequential tweens and `at` for absolute start times. `stagger` and `stagger_at` offset matches in document order. Times, delays and gaps are in seconds. An overlapping tween takes over its property from the sampled value at its start.
+- Translate with `x`, `y`, `z` in logical pixels. Rotate in degrees with `rotation`, `rotate_x`, `rotate_y`. Uniform scale and rotation use the local center. The timeline composes with CSS transforms and multiplies opacity. Layout stays fixed while bounds and pointer hits follow the painted element.
+- Choose Linear, Smooth, BackOut, BounceOut, ElasticOut, ExpoOut or `Ease::Custom(fn(f32) -> f32)`. Use `repeat(n)` for n extra passes, or `forever()`. Yoyo reflects alternate passes.
+- Advance via `ui.advance_motion(elapsed, true)` with a `Duration` and schedule frames while `ui.motion_running(true)`. Request a paint after manual changes while paused. Access playback through `ui.timeline_mut()`. Use `pause`, `resume`, `restart`, or `reverse` (toggles direction and starts playback). `seek(seconds)` uses absolute time across repeats and preserves pause. Read cycle progress through `ui.timeline()` or detach with `ui.clear_timeline()`.
+
+See [Motion Studio](../example/motion-studio/README.md) for a draggable timeline and [measurements](../example/motion-studio/BENCHMARKS.md).
+
+### Optional timeline extensions
+
+Each feature enables `motion-core`. Use `motion-advanced` for all three. The default framework and Motion Studio builds leave the extensions disabled.
+
+| Cargo feature | What it adds |
+|---|---|
+| `motion-sequence` | Named positions, single-pass child timelines, callbacks |
+| `motion-physics` | Damped spring easing and cubic Bézier paths |
+| `motion-scroll` | Scroll-driven scrubbing |
+
+```rust
+use sprig_native::motion::{Ease, ScrollTrigger, Timeline, Tween};
+
+let entrance = Timeline::new()
+    .to("#cover", Tween::new()
+        .path([32., -28.], [56., 12.], [80., 0.])
+        .scale(0.9)
+        .ease(Ease::Spring { cycles: 2., damping: 0.45 })
+        .duration(1.2))
+    .label("arrived")
+    .call(|forward| println!("Arrival crossed, forward = {forward}"));
+
+let scene = Timeline::new()
+    .nest_at(0.2, entrance)
+    .to("#cover", Tween::new().rotation(15.).duration(0.4))
+    .repeat(1).yoyo(true);
+let clock = ui.set_timeline(scene)?;
+clock.play();
+```
+
+**Labels and nesting.** `label(name)` records the current end after binding staggered targets. `label_at(name, seconds)` names an explicit position. Use `clock.label_time("arrived")` for lookup or `clock.seek_label("arrived")` to jump to the first pass. Unknown names return false on seek. Names must be unique across the tree. `nest(child)` appends a child and `nest_at(seconds, child)` overlaps it with existing tracks. Child times are relative to the insertion point. Binding flattens all children once. Apply repeats and yoyo to the outer timeline. Repeating children return a binding error.
+
+**Callbacks.** `call(f)` runs at the current end, and `call_at(seconds, f)` places a cue at a specific time. The closure receives the local direction, including yoyo reflection. Callbacks run synchronously on the UI thread during playback. Seek, label navigation and scroll scrubbing are silent. At a yoyo turn the arrival fires once. After a large time jump the clock dispatches at most the last 1,024 passes to bound catch-up work.
+
+**Springs and paths.** A spring starts at rest. Set positive natural cycles per tween and a nonnegative damping ratio. Values below one oscillate, one gives critical damping and higher values are overdamped. The target is fixed at the duration endpoint. Choose enough cycles for the spring to settle. Path arguments are two control points and an endpoint, all absolute translation offsets in logical pixels. The path starts at the sampled translation. Chain tweens for multiple segments. X and Y follow the cubic parameter linearly in time. Other properties such as scale use the selected easing independently.
+
+**Scroll trigger.** For a scrollable document, call `ui.set_scroll_trigger(ScrollTrigger::new(0., 180.))` after binding. This pauses the timeline and maps vertical scroll offsets in logical pixels to the first pass. Values outside the range clamp to its endpoints. Reverse the range for reverse scrolling. Equal or nonfinite endpoints return `None`. For a custom scroll source use `trigger.scrub(clock, offset)` directly. Detach with `ui.set_scroll_trigger(None)` and resume the clock explicitly. CSS animation continues independently.
+
+See the [extension benchmarks](../example/motion-studio/EXTENSIONS.md) for size, frame time and the demo commands.
+
+## CSS transforms and opacity
+
+Enable `transforms` on `sprig-native` with default features disabled. It enables `reactive` and `animation`. In the build script, use `image.reactive_rust_with_transforms()?` in place of `image.reactive_rust()?`. Keep the pointer, animation and elapsed-time callbacks above. [Motion Studio](../example/motion-studio/build.rs) is a complete example.
+
+```css
+.stage { perspective:600px }
+.card {
+    transform-origin:50% 75%;
+    transition:transform 220ms ease-out, opacity 180ms linear;
+}
+.card:hover {transform:translateY(-6px) rotateY(16deg) scale(1.04);opacity:0.88}
+@keyframes drift {
+    from {transform:translateX(-20%) rotate(-10deg)}
+    to   {transform:translateX(20%) rotate(10deg)}
+}
+.dot {animation:drift 2s ease-in-out infinite alternate}
+```
+
+- Use `translate`, `scale`, their X/Y/Z and 3d variants, `rotate`, `rotateX/Y/Z`, `skew`, `skewX/Y` and `perspective()` within the transform list. Separate arguments with commas. Angles accept deg, rad or turn. Translation accepts px or zero, plus percentages on X and Y.
+- The `perspective` property projects descendants around the parent center. The function applies within the local transform list. Origin components accept px, percentages and positional keywords, with an optional Z in px. Opacity accepts numbers and percentages.
+- The compiler shares numeric programs by style map. Transform-only frames reuse layout. The viewer tracks projected rectangles and inverse-maps pointer coordinates. `Viewer::bounds` returns the displayed axis-aligned rectangle. Each animation tick calls `advance_motion`, and `restart_motion` resets the keyframe clock.
+- This feature targets boxes in embedded reactive pages. Inline text runs follow the containing box. Use one transform/opacity keyframe sequence per style. Matching operation lists interpolate parameters. Mismatched operations blend matrix entries. There is no general CSS matrix decomposition, depth sorting or clipping across the camera plane. Keep projected boxes in front of the camera. The host paints in document order.
+- Software and accelerated Direct2D targets share the renderer. Affine operations use native transforms. Perspective uses a bounded pool of compatible bitmap targets. Group opacity uses layers. Plain single-fill tiles use brush alpha.
+
+## Startup memory policy
+
+On the compact host, switching from a startup bitmap to a native DXGI surface requests driver cache cleanup after the first successful presentation. For a process that can tolerate extra page faults, `--compact-memory` additionally requests a process-wide working set trim after the following presentation. This choice affects every thread and library in the process. It leaves private allocations committed and can add latency on later access. Software-only and explicit readback modes bypass this policy. See [Kinetic measurements](../example/kinetic/BENCHMARKS.md#process-memory-after-gpu-startup).
+
+## Optional Direct3D 11 pass
+
+Enable `gpu3d` to use [Pass](../native/src/gpu.rs). Create it once from trusted compiled vertex and pixel shader bytes, then upload a triangle list with 16-bit indices. Each vertex has two float4 attributes named POSITION and NORMAL. The two shader stages receive 16 floats in constant buffer b0. For window presentation return a clone of the pass device from `Application::presentation_device`. When `Graphics::native()` is true, call `Pass::draw` with no output slice and pass the resulting `Pass::texture()` to `Graphics::preview_gpu`. The host composites the scene with Direct2D on a DXGI swap chain. The GPU retains the background and no staging buffer is allocated. For screenshots, explicit `--readback` and fallback targets, use `Pass::render` with tightly packed BGRA bytes. Supply the full static background after a size or output-mode change. Call `invalidate()` to refresh the background at unchanged dimensions. Kinetic's [build script](../example/kinetic/build.rs) illustrates build-time HLSL compilation. Handle initialization or rendering errors by dropping the pass and falling back to software.
 
 ## Automatic state and two-way input
 

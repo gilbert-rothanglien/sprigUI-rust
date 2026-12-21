@@ -94,28 +94,104 @@ fn mesh(form: usize) -> Vec<Model> {
     out
 }
 pub struct Scene {
+    #[cfg(feature = "gpu")]
+    native: bool,
+    #[cfg(feature = "gpu")]
+    form: usize,
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    last: Option<(u32, u32, f32, f32, usize, bool)>,
     background: Vec<u8>,
     depth: Vec<f32>,
+    #[cfg(feature = "gpu")]
+    pub pass: Option<sprig_native::gpu::Pass>,
     model: Vec<Model>,
     projected: Vec<Vertex>,
 }
 impl Scene {
     pub fn new() -> Self {
         Self {
+            #[cfg(feature = "gpu")]
+            native: false,
+            #[cfg(feature = "gpu")]
+            form: 0,
             width: 0,
             height: 0,
             pixels: vec![],
+            last: None,
             background: vec![],
             depth: vec![],
             model: mesh(0),
-            projected: vec![Vertex::default(); SEGMENTS * SIDES],
+            projected: vec![],
+            #[cfg(feature = "gpu")]
+            pass: None,
         }
     }
+    pub fn hardware(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        return self.pass.is_some();
+        #[cfg(not(feature = "gpu"))]
+        false
+    }
+    #[cfg(feature = "gpu")]
+    pub fn enable_gpu(&mut self) -> windows::core::Result<()> {
+        self.install(Self::create_pass()?)
+    }
+    #[cfg(feature = "gpu")]
+    pub fn create_pass() -> windows::core::Result<sprig_native::gpu::Pass> {
+        sprig_native::gpu::Pass::new(
+            include_bytes!(concat!(env!("OUT_DIR"), "/vs.cso")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/ps.cso")),
+        )
+    }
+    #[cfg(feature = "gpu")]
+    pub fn install(&mut self, mut pass: sprig_native::gpu::Pass) -> windows::core::Result<()> {
+        if self.model.is_empty() {
+            self.model = mesh(self.form);
+        }
+        Self::upload(&mut pass, &self.model)?;
+        self.model = Vec::new();
+        self.pass = Some(pass);
+        self.last = None;
+        self.projected = vec![];
+        self.depth = vec![];
+        Ok(())
+    }
+    #[cfg(feature = "gpu")]
+    fn upload(pass: &mut sprig_native::gpu::Pass, model: &[Model]) -> windows::core::Result<()> {
+        // Duplicate the seam so interpolated grid coordinates remain continuous.
+        let mut vertices = Vec::with_capacity((SEGMENTS + 1) * (SIDES + 1));
+        let mut indices = Vec::with_capacity(TRIANGLES * 3);
+        for i in 0..=SEGMENTS {
+            for j in 0..=SIDES {
+                let m = model[(i % SEGMENTS) * SIDES + j % SIDES];
+                vertices.push([m.p.0, m.p.1, m.p.2, m.phase, m.n.0, m.n.1, m.n.2, m.rib]);
+                if i < SEGMENTS && j < SIDES {
+                    let a = (i * (SIDES + 1) + j) as u16;
+                    let b = a + (SIDES + 1) as u16;
+                    indices.extend_from_slice(&[a, b, b + 1, a, b + 1, a + 1]);
+                }
+            }
+        }
+        pass.upload(&vertices, &indices)
+    }
     pub fn change(&mut self, form: usize) {
+        self.last = None;
         self.model = mesh(form);
+        #[cfg(feature = "gpu")]
+        {
+            self.form = form;
+            if let Some(pass) = &mut self.pass {
+                match Self::upload(pass, &self.model) {
+                    Ok(()) => self.model = Vec::new(),
+                    Err(e) => {
+                        eprintln!("GPU upload failed, using CPU: {e}");
+                        self.pass = None;
+                    }
+                }
+            }
+        }
     }
     fn resize(&mut self, w: u32, h: u32) {
         if (w, h) == (self.width, self.height) {
@@ -124,9 +200,15 @@ impl Scene {
         self.width = w;
         self.height = h;
         let len = (w * h) as usize;
-        self.pixels.resize(len * 4, 0);
+        #[cfg(feature = "gpu")]
+        let cpu_buffer = !self.native || self.pass.is_none();
+        #[cfg(not(feature = "gpu"))]
+        let cpu_buffer = true;
+        if cpu_buffer {
+            self.pixels.resize(len * 4, 0);
+        }
         self.background.resize(len * 4, 0);
-        self.depth.resize(len, 0.);
+
         let span = w.min(h) as f32;
         for (i, p) in self
             .background
@@ -150,8 +232,82 @@ impl Scene {
             p.copy_from_slice(&color.pixel());
         }
     }
+    #[cfg(feature = "gpu")]
+    pub fn presentation(&mut self, native: bool) {
+        if native != self.native {
+            self.last = None;
+            self.native = native;
+            if native {
+                self.pixels = Vec::new();
+            } else {
+                self.width = 0;
+            }
+        }
+    }
     pub fn render(&mut self, w: u32, h: u32, time: f32, yaw: f32, palette: usize, wire: bool) {
+        let frame = (w, h, time, yaw, palette, wire);
+        if self.last == Some(frame) {
+            return;
+        }
+        self.last = Some(frame);
         self.resize(w, h);
+        let (a, b) = [
+            (V(20., 100., 224.), V(60., 255., 189.)),
+            (V(216., 35., 117.), V(255., 188., 61.)),
+            (V(89., 62., 244.), V(254., 145., 246.)),
+        ][palette];
+        let focal = w.min(h) as f32 * 1.48;
+        #[cfg(feature = "gpu")]
+        if let Some(pass) = &mut self.pass {
+            let params = [
+                2. * focal / w as f32,
+                2. * focal / h as f32,
+                time,
+                yaw,
+                a.0,
+                a.1,
+                a.2,
+                0.,
+                b.0,
+                b.1,
+                b.2,
+                0.,
+                (SIDES + 1) as f32,
+                wire as u8 as f32,
+                0.,
+                0.,
+            ];
+            match pass.draw(
+                w,
+                h,
+                &self.background,
+                &params,
+                (!self.native).then_some(&mut self.pixels),
+            ) {
+                Ok(()) => {
+                    if self.native && !self.background.is_empty() {
+                        self.background = Vec::new();
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("GPU frame failed, using CPU: {e}");
+                    self.pass = None;
+                }
+            }
+        }
+        #[cfg(feature = "gpu")]
+        {
+            if self.model.is_empty() {
+                self.model = mesh(self.form);
+            }
+            if self.background.is_empty() || self.pixels.is_empty() {
+                self.width = 0;
+                self.resize(w, h);
+            }
+        }
+        self.projected.resize(SEGMENTS * SIDES, Vertex::default());
+        self.depth.resize((w * h) as usize, 0.);
         self.pixels.copy_from_slice(&self.background);
         self.depth.fill(0.);
         let (s, c) = (yaw + time * 0.57).sin_cos();
@@ -162,12 +318,6 @@ impl Scene {
             let (y, z) = (v * y - u * z, v * z + u * y);
             V(rc * x - roll * y, roll * x + rc * y, z)
         };
-        let (a, b) = [
-            (V(20., 100., 224.), V(60., 255., 189.)),
-            (V(216., 35., 117.), V(255., 188., 61.)),
-            (V(89., 62., 244.), V(254., 145., 246.)),
-        ][palette];
-        let focal = w.min(h) as f32 * 1.48;
         let (ox, oy) = (w as f32 * 0.5, h as f32 * 0.5);
         for (dst, m) in self.projected.iter_mut().zip(&self.model) {
             let p = rotate(m.p);

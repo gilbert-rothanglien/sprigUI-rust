@@ -1,7 +1,7 @@
 [workspace]
 members = ["native", "native/compiler"]
 default-members = ["native"]
-exclude = ["example/image-converter", "example/kinetic"]
+exclude = ["example/image-converter", "example/kinetic", "example/motion-studio"]
 resolver = "3"
 
 [profile.release]

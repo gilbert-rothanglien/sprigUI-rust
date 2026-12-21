@@ -10,6 +10,7 @@ pub struct Image {
     pub maps: Vec<Vec<(u16, u16)>>,
     pub variants: Vec<(u32, Vec<u16>)>,
     pub skipped: Vec<String>,
+    pub keyframes: BTreeMap<String, Vec<(f32, Style)>>,
     pub unmatched: usize,
 }
 
@@ -147,6 +148,7 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
     }
     result.strings = strings.finish();
     result.maps = maps.finish();
+    result.keyframes = sheet.keyframes;
     result.skipped = sheet.skipped;
     result
 }

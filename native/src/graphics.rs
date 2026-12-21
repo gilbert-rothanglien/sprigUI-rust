@@ -60,6 +60,21 @@ pub struct Graphics {
     pub(crate) retained: bool,
     #[cfg(feature = "reactive")]
     clipped: std::cell::Cell<bool>,
+    #[cfg(feature = "gpu3d")]
+    shared: RefCell<
+        Option<(
+            windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+            ID2D1Bitmap,
+        )>,
+    >,
+    #[cfg(feature = "gpu3d")]
+    resident: bool,
+    #[cfg(all(feature = "gpu3d", not(feature = "live")))]
+    pub(crate) chain: Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain1>,
+    #[cfg(feature = "transforms")]
+    tiles: RefCell<Vec<ProjectionTile>>,
+    #[cfg(feature = "transforms")]
+    projection_error: RefCell<Option<windows::core::Error>>,
     factory: ID2D1Factory,
     surface: ID2D1RenderTarget,
     ink: ID2D1SolidColorBrush,
@@ -71,6 +86,111 @@ pub struct Graphics {
     formats: RefCell<HashMap<(u32, bool), IDWriteTextFormat>>,
 }
 impl Graphics {
+    #[cfg(feature = "gpu3d")]
+    pub fn native(&self) -> bool {
+        self.resident
+    }
+    #[cfg(all(feature = "gpu3d", not(feature = "live")))]
+    pub(crate) fn swap(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    ) -> Result<Self> {
+        use windows::{
+            Win32::Graphics::Dxgi::{Common::*, *},
+            core::Interface,
+        };
+        unsafe {
+            let dx: IDXGIDevice = device.cast()?;
+            let parent: IDXGIFactory2 = dx.GetAdapter()?.GetParent()?;
+            let chain = parent.CreateSwapChainForHwnd(
+                device,
+                hwnd,
+                &DXGI_SWAP_CHAIN_DESC1 {
+                    Width: width,
+                    Height: height,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 1,
+                    SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
+                    ..Default::default()
+                },
+                None,
+                None,
+            )?;
+            parent.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+            let mut g = Self::dxgi(&chain.GetBuffer(0)?)?;
+            g.chain = Some(chain);
+            Ok(g)
+        }
+    }
+    /// Compose onto a BGRA render target on the same device as the scene.
+    #[cfg(feature = "gpu3d")]
+    pub fn dxgi(back: &windows::Win32::Graphics::Dxgi::IDXGISurface) -> Result<Self> {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let surface = factory.CreateDxgiSurfaceRenderTarget(
+                back,
+                &D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    },
+                    ..Default::default()
+                },
+            )?;
+            let mut g = Self::assemble(
+                factory,
+                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
+                surface,
+                false,
+            )?;
+            g.resident = true;
+            Ok(g)
+        }
+    }
+    #[cfg(feature = "gpu3d")]
+    pub fn preview_gpu(
+        &self,
+        area: Box2,
+        texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    ) -> Result<()> {
+        use windows::{
+            Win32::Graphics::Dxgi::{Common::*, IDXGISurface},
+            core::Interface,
+        };
+        unsafe {
+            let mut cache = self.shared.borrow_mut();
+            if cache.as_ref().is_none_or(|(source, _)| source != texture) {
+                let src: IDXGISurface = texture.cast()?;
+                let mut bitmap = None;
+                self.surface.CreateSharedBitmap(
+                    &IDXGISurface::IID,
+                    src.as_raw(),
+                    Some(&D2D1_BITMAP_PROPERTIES {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: 96.,
+                        dpiY: 96.,
+                    }),
+                    &mut bitmap,
+                )?;
+                *cache = Some((texture.clone(), bitmap.unwrap()));
+            }
+            let bitmap = &cache.as_ref().unwrap().1;
+            let size = bitmap.GetPixelSize();
+            self.blit(area, size.width, size.height, bitmap);
+        }
+        Ok(())
+    }
     /// Draw tightly packed premultiplied BGRA pixels, preserving the aspect ratio.
     pub fn preview(&self, area: Box2, width: u32, height: u32, pixels: &[u8]) -> Result<()> {
         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -87,11 +207,6 @@ impl Graphics {
                 "Invalid pixel buffer",
             ));
         }
-        let scale = (area.w / width as f32).min(area.h / height as f32);
-        let w = width as f32 * scale;
-        let h = height as f32 * scale;
-        let left = area.x + (area.w - w) * 0.5;
-        let top = area.y + (area.h - h) * 0.5;
         unsafe {
             let bitmap = self.surface.CreateBitmap(
                 D2D_SIZE_U { width, height },
@@ -106,8 +221,19 @@ impl Graphics {
                     dpiY: 96.,
                 },
             )?;
+            self.blit(area, width, height, &bitmap);
+        }
+        Ok(())
+    }
+    fn blit(&self, area: Box2, width: u32, height: u32, bitmap: &ID2D1Bitmap) {
+        let scale = (area.w / width as f32).min(area.h / height as f32);
+        let w = width as f32 * scale;
+        let h = height as f32 * scale;
+        let left = area.x + (area.w - w) * 0.5;
+        let top = area.y + (area.h - h) * 0.5;
+        unsafe {
             self.surface.DrawBitmap(
-                &bitmap,
+                bitmap,
                 Some(&D2D_RECT_F {
                     left,
                     top,
@@ -119,7 +245,6 @@ impl Graphics {
                 None,
             );
         }
-        Ok(())
     }
     // The caller keeps the window alive and uses this renderer only on its UI thread.
     pub fn new(hwnd: isize, width: u32, height: u32) -> Result<Self> {
@@ -166,6 +291,16 @@ impl Graphics {
                     static NEXT: AtomicUsize = AtomicUsize::new(1);
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 },
+                #[cfg(feature = "gpu3d")]
+                shared: Default::default(),
+                #[cfg(feature = "gpu3d")]
+                resident: false,
+                #[cfg(all(feature = "gpu3d", not(feature = "live")))]
+                chain: None,
+                #[cfg(feature = "transforms")]
+                tiles: Default::default(),
+                #[cfg(feature = "transforms")]
+                projection_error: Default::default(),
                 factory,
                 write,
                 surface,
@@ -229,7 +364,12 @@ impl Graphics {
             }
             self.frame.set(self.frame.get().wrapping_add(1));
         }
-        unsafe { self.surface.EndDraw(None, None) }
+        let result = unsafe { self.surface.EndDraw(None, None) };
+        #[cfg(feature = "transforms")]
+        if let Some(error) = self.projection_error.take() {
+            return Err(error);
+        }
+        result
     }
     fn brush(&self, c: u32) -> &ID2D1SolidColorBrush {
         unsafe {
@@ -301,12 +441,22 @@ impl Graphics {
                     )?)
                 }
             };
-            self.write.CreateTextLayout(
-                &text.encode_utf16().collect::<Vec<_>>(),
-                &*format,
-                4096.,
-                512.,
-            )
+            // UTF-16 never takes more code units than the UTF-8 byte count.
+            // Keep short, frequently repainted overlay labels off the heap.
+            let mut short = [0u16; 64];
+            let long;
+            let units = if text.len() <= short.len() {
+                let mut len = 0;
+                for unit in text.encode_utf16() {
+                    short[len] = unit;
+                    len += 1;
+                }
+                &short[..len]
+            } else {
+                long = text.encode_utf16().collect::<Vec<_>>();
+                &long[..]
+            };
+            self.write.CreateTextLayout(units, &*format, 4096., 512.)
         }
     }
     pub fn paragraph(&self, text: &[u16]) -> Result<IDWriteTextLayout> {
@@ -580,5 +730,158 @@ impl Graphics {
                 bitmap,
             ))
         }
+    }
+}
+
+#[cfg(feature = "transforms")]
+struct ProjectionTile {
+    size: (u32, u32),
+    graphics: Graphics,
+    bitmap: ID2D1Bitmap,
+}
+#[cfg(feature = "transforms")]
+impl Graphics {
+    pub(crate) fn translucent_panel(&self, b: Box2, r: f32, fill: u32, alpha: f32) {
+        // A leaf with a single fill needs no intermediate opacity layer.
+        unsafe {
+            self.ink.SetColor(&color(fill, alpha));
+            self.surface.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: b.x,
+                        top: b.y,
+                        right: b.x + b.w,
+                        bottom: b.y + b.h,
+                    },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &self.ink,
+            );
+        }
+    }
+    pub(crate) fn push_alpha(&self, opacity: f32) {
+        unsafe {
+            self.surface.PushLayer(
+                &D2D1_LAYER_PARAMETERS {
+                    contentBounds: D2D_RECT_F {
+                        left: -f32::MAX,
+                        top: -f32::MAX,
+                        right: f32::MAX,
+                        bottom: f32::MAX,
+                    },
+                    opacity,
+                    ..Default::default()
+                },
+                None,
+            );
+        }
+    }
+    pub(crate) fn pop_alpha(&self) {
+        unsafe { self.surface.PopLayer() }
+    }
+    pub(crate) fn transformed(
+        &self,
+        m: windows_numerics::Matrix4x4,
+        b: Box2,
+        draw: impl FnOnce(&Graphics),
+    ) {
+        if m.M14 != 0. || m.M24 != 0. {
+            if let Err(e) = self.perspective(m, b, draw) {
+                self.projection_error.replace(Some(e));
+            }
+            return;
+        }
+        if m.M44 <= 0. {
+            return;
+        }
+        let s = 1. / m.M44;
+        unsafe {
+            self.surface.SetTransform(&Matrix3x2 {
+                M11: m.M11 * s,
+                M12: m.M12 * s,
+                M21: m.M21 * s,
+                M22: m.M22 * s,
+                M31: m.M41 * s,
+                M32: m.M42 * s,
+            });
+            draw(self);
+            self.surface.SetTransform(&Matrix3x2 {
+                M11: 1.,
+                M22: 1.,
+                ..Default::default()
+            });
+        }
+    }
+    fn perspective(
+        &self,
+        m: windows_numerics::Matrix4x4,
+        b: Box2,
+        draw: impl FnOnce(&Graphics),
+    ) -> Result<()> {
+        use windows::core::Interface;
+        let mut cache = self.tiles.borrow_mut();
+        let size = ((b.w + 8.).ceil() as u32, (b.h + 8.).ceil() as u32);
+        unsafe {
+            let dc: ID2D1DeviceContext = self.surface.cast()?;
+            let index = if let Some(i) = cache.iter().position(|t| t.size == size) {
+                i
+            } else {
+                let target = self.surface.CreateCompatibleRenderTarget(
+                    Some(&D2D_SIZE_F {
+                        width: size.0 as f32,
+                        height: size.1 as f32,
+                    }),
+                    None,
+                    None,
+                    D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+                )?;
+                let bitmap = target.GetBitmap()?;
+                let graphics = Self::assemble(
+                    self.factory.clone(),
+                    self.write.clone(),
+                    target.into(),
+                    false,
+                )?;
+                if cache.len() == 8 {
+                    cache.remove(0);
+                }
+                cache.push(ProjectionTile {
+                    size,
+                    graphics,
+                    bitmap,
+                });
+                cache.len() - 1
+            };
+            let tile = &cache[index];
+            let (left, top) = (b.x - 4., b.y - 4.);
+            let g = &tile.graphics;
+            g.surface.BeginDraw();
+            g.surface.Clear(None);
+            g.surface.SetTransform(&Matrix3x2 {
+                M11: 1.,
+                M22: 1.,
+                M31: -left,
+                M32: -top,
+                ..Default::default()
+            });
+            draw(g);
+            g.end()?;
+            let rect = D2D_RECT_F {
+                left,
+                top,
+                right: left + size.0 as f32,
+                bottom: top + size.1 as f32,
+            };
+            dc.DrawBitmap(
+                &tile.bitmap,
+                Some(&rect),
+                1.,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                Some(&m),
+            );
+        }
+        Ok(())
     }
 }

@@ -15,6 +15,7 @@ struct Rule {
 #[derive(Default)]
 pub struct Sheet {
     rules: Vec<Rule>,
+    pub keyframes: BTreeMap<String, Vec<(f32, Style)>>,
     pub skipped: Vec<String>,
     pub boundaries: Vec<u32>,
 }
@@ -119,6 +120,14 @@ impl Sheet {
             let Ok(body) = p.parse_nested_block(raw) else {
                 break;
             };
+            if let Some(name) = pre.strip_prefix("@keyframes ") {
+                if let Some(frames) = frames(body) {
+                    self.keyframes.insert(name.trim().into(), frames);
+                } else {
+                    self.skipped.push(pre.into());
+                }
+                continue;
+            }
             if pre.starts_with('@') {
                 if let Some((lo, hi)) = media(pre)
                     && depth < 16
@@ -137,6 +146,30 @@ impl Sheet {
                 continue;
             };
             for text in parts {
+                // Compile terminal :hover into a separate paint-only cascade.
+                let hover = text.strip_suffix(":hover");
+                let declarations = if hover.is_some() {
+                    let paint: Vec<_> = decls
+                        .iter()
+                        .filter(|(key, _, _)| {
+                            crate::motion::PROPS.contains(&key.as_str())
+                                || matches!(key.as_str(), "transform" | "opacity")
+                        })
+                        .map(|(key, value, important)| {
+                            (format!("-sprig-hover-{key}"), value.clone(), *important)
+                        })
+                        .collect();
+                    if paint.len() != decls.len() {
+                        self.skipped.push(text.into());
+                    }
+                    if paint.is_empty() {
+                        continue;
+                    }
+                    paint
+                } else {
+                    decls.clone()
+                };
+                let text = hover.unwrap_or(text);
                 let Ok(selector) = Selector::parse(text) else {
                     self.skipped.push(text.into());
                     continue;
@@ -151,7 +184,7 @@ impl Sheet {
                     selector,
                     weight: list.slice()[0].specificity(),
                     range,
-                    declarations: decls.clone(),
+                    declarations,
                 });
             }
         }
@@ -333,4 +366,33 @@ fn substitute<'a>(
     }
     output.push_str(p.slice_from(start));
     Some(output)
+}
+
+fn frames(input: &str) -> Option<Vec<(f32, Style)>> {
+    let mut p = Parser::new(input);
+    let mut frames = vec![];
+    while !p.is_exhausted() {
+        let keys = p
+            .parse_until_before(Delimiter::CurlyBracketBlock, raw)
+            .ok()?;
+        p.expect_curly_bracket_block().ok()?;
+        let style: Style = declarations(p.parse_nested_block(raw).ok()?)
+            .into_iter()
+            .filter(|(_, _, important)| !*important)
+            .map(|(k, v, _)| (k, v))
+            .collect();
+        for key in keys.split(',').map(str::trim) {
+            let offset = match key {
+                "from" => 0.,
+                "to" => 1.,
+                k => k.strip_suffix('%')?.parse::<f32>().ok()? / 100.,
+            };
+            if !(0.0..=1.0).contains(&offset) {
+                return None;
+            }
+            frames.push((offset, style.clone()));
+        }
+    }
+    frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(frames)
 }

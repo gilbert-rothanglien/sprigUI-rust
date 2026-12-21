@@ -1,6 +1,10 @@
 use crate::graphics::Graphics;
 pub trait Application: 'static {
     type Page;
+    #[cfg(feature = "gpu3d")]
+    fn presentation_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+        None
+    }
     /// Keep drop registration for existing applications, including wrappers around Viewer.
     fn accepts_file_drops(&self) -> bool {
         true
@@ -11,6 +15,10 @@ pub trait Application: 'static {
     }
     fn attach(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
     fn update(&mut self) {}
+    #[cfg(feature = "animation")]
+    fn pointer(&mut self, _page: &Self::Page, _x: f32, _y: f32) -> bool {
+        false
+    }
     /// Compact host only. Return true to request timed frames after a paint.
     #[cfg(feature = "animation")]
     fn animating(&self) -> bool {

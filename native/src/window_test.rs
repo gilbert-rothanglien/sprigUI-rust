@@ -69,6 +69,12 @@ pub fn compare<A: Application>(create: impl Fn() -> A) {
             measure: None,
             #[cfg(feature = "animation")]
             tick: None,
+            #[cfg(feature = "animation")]
+            clock: super::FrameClock::new(hwnd),
+            #[cfg(feature = "gpu3d")]
+            disable_swap: use_hwnd,
+            #[cfg(feature = "gpu3d")]
+            reclaim_pending: false,
             failed: false,
         };
         // The existing HWND path uses software unless --gpu was supplied.

@@ -26,3 +26,16 @@ main {grid-template-columns:1fr}
 #scene {height:48vh;min-height:260px}
 body {padding:0 12px 18px}
 }
+
+.forms button, .setting, .speed button, #reset {
+    transition: background-color 180ms ease-out, border-radius 180ms ease-out;
+}
+.forms button:hover, .setting:hover, .speed button:hover, #reset:hover {
+    background-color:#28515b;
+    border-radius:15px;
+}
+@keyframes breathe {
+    0%, 100% {background-color:#76f2cb; border-radius:9px}
+    50% {background-color:#85cfff; border-radius:19px}
+}
+#play {animation:breathe 3s ease-in-out infinite}

@@ -1,0 +1,5 @@
+.timeline {display:flex;align-items:center;gap:20px;margin-top:12px}
+#scrub {height:34px;flex-grow:1}
+#reverse {width:110px;font-size:13px;padding:8px;background:#353047}
+footer {margin-top:12px}
+@media(max-width:550px){.timeline {gap:8px} .timeline small {display:none}}

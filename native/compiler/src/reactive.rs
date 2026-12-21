@@ -15,6 +15,13 @@ fn name(s: &str) -> Result<&str, String> {
 impl Image {
     /// Generate one dependency record per DOM node. Zero denotes no directive.
     pub fn reactive_rust(&self) -> Result<String, String> {
+        self.emit_reactive(false)
+    }
+    /// Emit numeric transform programs for the optional transforms feature.
+    pub fn reactive_rust_with_transforms(&self) -> Result<String, String> {
+        self.emit_reactive(true)
+    }
+    fn emit_reactive(&self, transforms: bool) -> Result<String, String> {
         let mut source = self.rust();
         let mut slots = BTreeMap::new();
         let mut clicks = BTreeMap::new();
@@ -148,7 +155,11 @@ impl Image {
             write!(source,"fn character(&mut self,c:char)->bool{{let target=match self.ui.focused(){{{edits}_=>return false}};sprig_native::viewer::edit_text(target,c)}}").unwrap();
         }
         source.push_str("};}");
-        writeln!(source,"fn sprig_viewer()->sprig_native::viewer::Viewer{{use sprig_native::viewer::*; Viewer::compiled(Tables{{strings:STRINGS,nodes:NODES,maps:MAPS,widths:WIDTHS}},PLAN,&{uses:?})}}").unwrap();
+        let mut motion = self.motion()?;
+        if transforms {
+            motion.push_str(&self.transforms()?);
+        }
+        writeln!(source,"fn sprig_viewer()->sprig_native::viewer::Viewer{{use sprig_native::viewer::*; Viewer::compiled(Tables{{strings:STRINGS,nodes:NODES,maps:MAPS,widths:WIDTHS}},PLAN,&{uses:?}){motion}}}").unwrap();
         source.push_str("#[allow(unused_macros)] macro_rules! sprig_click { ($app:ident,$page:expr,$x:expr,$y:expr)=>{if let Some(event)=$app.ui.event($page,$x,$y){match event.handler{");
         for (method, id) in clicks {
             write!(source, "{id}=>$app.on_{method}(event),").unwrap();

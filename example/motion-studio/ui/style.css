@@ -1,0 +1,44 @@
+:root {background:#101117;color:#faf8f1;font-family:Segoe UI;font-size:14px}
+body {margin:0 auto;padding:0 4% 24px;max-width:1400px}
+header,footer,.bar,.logo,.group,.mark {display:flex;align-items:center;justify-content:space-between}
+header {height:98px}
+.logo {gap:18px}
+.mark {gap:4px;transform:skewX(-22deg)}
+.mark div {width:7px;height:26px;background:#c6f77e;border-radius:2px}
+h1 {font-size:27px;font-weight:600}
+small {color:#b2afc6;font-size:12px;font-weight:600}
+main {display:grid;grid-template-columns:1fr 272px;gap:18px}
+section,aside {padding:22px;background:#1a1b25;border:1px solid #30313f;border-radius:23px}
+section {display:flex;flex-direction:column;justify-content:space-between}
+h2 {font-size:21px;font-weight:600}
+#field {display:grid;grid-template-columns:repeat(24,1fr);gap:9px 5px;padding:24px 0}
+.tile {height:18px;border-radius:5px}
+.shade0 {background:#d4ff84}.shade1 {background:#8aefb3}.shade2 {background:#6edbd8}.shade3 {background:#81c1ff}
+.shade4 {background:#a799ff}.shade5 {background:#c690f6}.shade6 {background:#fc98bb}.shade7 {background:#ffaf80}
+@keyframes wave {
+ 0%,100% {transform:translateY(-5px) rotate(-25deg) scale(0.42);opacity:0.32}
+ 50% {transform:translateY(5px) rotate(65deg) scale(0.94);opacity:1}
+}
+#rate {width:100px;height:24px}
+.stage {perspective:620px;padding:49px 23px}
+#cover {height:222px;background:#ab9aff;border-radius:20px;padding:19px;animation:float 5s ease-in-out infinite}
+@keyframes float {
+ 0%,100%{transform:rotateY(-34deg) rotateX(12deg) rotateZ(-8deg)}
+ 50%{transform:rotateY(34deg) rotateX(-12deg) rotateZ(8deg)}
+}
+.coin {width:85px;height:85px;border-radius:44px;background:#242035}
+.cut {height:11px;margin:6px 0 15px;background:#dbff8e;transform:translateY(-49px) rotate(-18deg)}
+b {font-size:34px;font-weight:700;color:#211d30}
+.edition {font-size:12px;color:#3d365b}
+footer {margin-top:24px}
+.group {gap:9px}
+button {padding:11px 16px;text-align:center;border-radius:13px;background:#262733;border:1px solid #393948;font-weight:600;transition:transform 200ms ease-out,opacity 200ms linear}
+button:hover {transform:translateY(-4px) scale(1.04);opacity:0.78}
+#play {width:105px;background:#cbfb84;color:#171d10}
+#tilt {background:#353047}
+@media(max-width:850px){
+main {grid-template-columns:1fr}
+#field {grid-template-columns:repeat(16,1fr)}
+.stage {width:228px;margin:0 auto}
+footer {flex-direction:column;gap:14px}
+}

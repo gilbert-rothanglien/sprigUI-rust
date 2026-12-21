@@ -29,13 +29,109 @@ struct Window<A: Application> {
     surrogate: Option<u16>,
     graphics: Option<Graphics>,
     bitmap: Option<windows::Win32::Graphics::Imaging::IWICBitmap>,
+    #[cfg(feature = "gpu3d")]
+    disable_swap: bool,
+    #[cfg(feature = "gpu3d")]
+    reclaim_pending: bool,
     use_hwnd: bool,
     page: Option<A::Page>,
     size: (u32, u32, u32),
     measure: Option<Instant>,
     #[cfg(feature = "animation")]
     tick: Option<Instant>,
+    #[cfg(feature = "animation")]
+    clock: FrameClock,
     failed: bool,
+}
+
+#[cfg(feature = "animation")]
+struct FrameClock {
+    timer: windows_sys::Win32::Foundation::HANDLE,
+    deadline: Instant,
+    interval: std::time::Duration,
+}
+#[cfg(feature = "animation")]
+impl FrameClock {
+    fn new(hwnd: HWND) -> Self {
+        use windows_sys::Win32::System::Threading::*;
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        let mut clock = Self {
+            timer,
+            deadline: Instant::now(),
+            interval: Default::default(),
+        };
+        clock.refresh(hwnd);
+        clock
+    }
+    fn refresh(&mut self, hwnd: HWND) {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let hz = unsafe {
+            if GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut info.monitorInfo,
+            ) != 0
+                && EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode)
+                    != 0
+                && (20..=1000).contains(&mode.dmDisplayFrequency)
+            {
+                mode.dmDisplayFrequency
+            } else {
+                60
+            }
+        };
+        self.interval = std::time::Duration::from_secs_f64(1. / hz as f64);
+        self.deadline = Instant::now() + self.interval;
+    }
+    fn arm(&mut self, hwnd: HWND) {
+        use windows_sys::Win32::System::Threading::*;
+        let now = Instant::now();
+        // Keep phase across timer jitter. Drop missed frames after a stall.
+        if self.deadline <= now {
+            self.deadline += self.interval;
+        }
+        if self.deadline <= now {
+            self.deadline = now + self.interval;
+        }
+        let due = -((self.deadline.duration_since(now).as_nanos() / 100).max(1) as i64);
+        unsafe {
+            if !self.timer.is_null() {
+                if SetWaitableTimer(self.timer, &due, 0, None, null(), 0) != 0 {
+                    return;
+                }
+                self.close();
+            }
+            if SetTimer(hwnd, 2, self.interval.as_millis() as u32, None) == 0 {
+                PostQuitMessage(1);
+            }
+        }
+    }
+    fn close(&mut self) {
+        if !self.timer.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.timer);
+            }
+            self.timer = null_mut();
+        }
+    }
+}
+#[cfg(feature = "animation")]
+impl Drop for FrameClock {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 thread_local! {
@@ -70,6 +166,28 @@ impl<A: Application> Window<A> {
         dpi: u32,
     ) -> windows::core::Result<()> {
         let size = (width, height, dpi);
+        #[cfg(feature = "gpu3d")]
+        let handoff = self.bitmap.is_some();
+        #[cfg(feature = "gpu3d")]
+        if !self.disable_swap {
+            let device = self.viewer.presentation_device();
+            if self.graphics.as_ref().is_some_and(Graphics::native) != device.is_some()
+                || self.size != size && device.is_some()
+            {
+                self.graphics = None;
+                self.page = None;
+                self.bitmap = None;
+                if let Some(device) = device {
+                    self.graphics = Some(Graphics::swap(
+                        windows::Win32::Foundation::HWND(hwnd),
+                        width,
+                        height,
+                        &device,
+                    )?);
+                    self.size = size;
+                }
+            }
+        }
         if self.graphics.is_none() || (!self.use_hwnd && self.size != size) {
             self.page = None;
             self.graphics = None;
@@ -98,6 +216,35 @@ impl<A: Application> Window<A> {
             self.size = size;
         }
         self.viewer.paint(g, self.page.as_ref().unwrap(), h)?;
+        #[cfg(feature = "gpu3d")]
+        if let Some(chain) = &g.chain {
+            unsafe {
+                chain
+                    .Present(0, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0))
+                    .ok()?;
+                if handoff {
+                    // The startup bitmap, its software renderer and upload scratch
+                    // have been released. Discard redundant driver caches once.
+                    use windows::core::Interface;
+                    if let Some(device) = self.viewer.presentation_device()
+                        && let Ok(dx) =
+                            device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice3>()
+                    {
+                        dx.Trim();
+                    }
+                    // Leave the costly first present alone. A process-wide residency
+                    // change is opt-in and only follows a successful switch to DXGI.
+                    self.reclaim_pending = std::env::args_os().any(|a| a == "--compact-memory");
+                } else if std::mem::take(&mut self.reclaim_pending) {
+                    use windows_sys::Win32::System::{
+                        ProcessStatus::K32EmptyWorkingSet, Threading::GetCurrentProcess,
+                    };
+                    if K32EmptyWorkingSet(GetCurrentProcess()) == 0 {
+                        eprintln!("Working set request failed: {}", io::Error::last_os_error());
+                    }
+                }
+            }
+        }
         if let Some(bitmap) = &self.bitmap {
             use windows_sys::Win32::Graphics::Gdi::*;
             unsafe {
@@ -174,6 +321,15 @@ unsafe extern "system" fn procedure<A: Application>(
                 info.ptMinTrackSize.x = x;
                 info.ptMinTrackSize.y = y;
             }
+            #[cfg(feature = "animation")]
+            WM_MOVE | WM_DISPLAYCHANGE => {
+                with_window::<A>(|s| {
+                    s.clock.refresh(hwnd);
+                    if s.tick.is_some() {
+                        s.clock.arm(hwnd);
+                    }
+                });
+            }
             WM_DPICHANGED => {
                 let r = *(lp as *const RECT);
                 SetWindowPos(
@@ -235,11 +391,34 @@ unsafe extern "system" fn procedure<A: Application>(
                     InvalidateRect(hwnd, null(), 0);
                 });
             }
+            #[cfg(feature = "animation")]
+            0x02A3 => {
+                // WM_MOUSELEAVE
+                with_window::<A>(|s| {
+                    if let Some(p) = &s.page
+                        && s.viewer.pointer(p, f32::NEG_INFINITY, f32::NEG_INFINITY)
+                    {
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+            }
             WM_LBUTTONDOWN | WM_MOUSEMOVE => {
                 let scale = GetDpiForWindow(hwnd) as f32 / 96.;
                 let x = lp as i16 as f32 / scale;
                 let y = (lp >> 16) as i16 as f32 / scale;
                 with_window::<A>(|s| {
+                    #[cfg(feature = "animation")]
+                    if let Some(page) = &s.page
+                        && s.viewer.pointer(page, x, y)
+                    {
+                        TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        });
+                        InvalidateRect(hwnd, null(), 0);
+                    }
                     if msg == WM_LBUTTONDOWN {
                         if let Some(page) = &s.page {
                             SetCapture(hwnd);
@@ -307,9 +486,8 @@ unsafe extern "system" fn procedure<A: Application>(
                                 #[cfg(feature = "animation")]
                                 if s.viewer.animating() && IsIconic(hwnd) == 0 {
                                     if s.tick.is_none() {
-                                        if SetTimer(hwnd, 2, 15, None) == 0 {
-                                            PostQuitMessage(1);
-                                        }
+                                        s.clock.deadline = Instant::now() + s.clock.interval;
+                                        s.clock.arm(hwnd);
                                         s.tick = Some(Instant::now());
                                     }
                                 } else if s.tick.take().is_some() {
@@ -328,6 +506,10 @@ unsafe extern "system" fn procedure<A: Application>(
                                 s.graphics = None;
                                 s.bitmap = None;
                                 // Fall back to the original target for drivers that reject bitmap presentation.
+                                #[cfg(feature = "gpu3d")]
+                                {
+                                    s.disable_swap = true;
+                                }
                                 s.use_hwnd = true;
                                 if s.failed {
                                     PostQuitMessage(1);
@@ -350,6 +532,8 @@ unsafe extern "system" fn procedure<A: Application>(
                         let now = Instant::now();
                         let elapsed = now.duration_since(*last);
                         *last = now;
+                        s.clock.deadline += s.clock.interval;
+                        s.clock.arm(hwnd);
                         s.viewer.advance(elapsed);
                         InvalidateRect(hwnd, null(), 0);
                     }
@@ -434,18 +618,50 @@ pub fn run<A: Application>(
             surrogate: None,
             graphics: None,
             bitmap: None,
+            #[cfg(feature = "gpu3d")]
+            reclaim_pending: false,
+            #[cfg(feature = "gpu3d")]
+            disable_swap: use_hwnd || std::env::args_os().any(|a| a == "--readback"),
             use_hwnd,
             page: None,
             size: (0, 0, 0),
             measure,
             #[cfg(feature = "animation")]
             tick: None,
+            #[cfg(feature = "animation")]
+            clock: FrameClock::new(hwnd),
             failed: false,
         })));
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         let mut msg = MSG::default();
         loop {
+            #[cfg(feature = "animation")]
+            {
+                let mut timer = null_mut();
+                with_window::<A>(|s| {
+                    if s.tick.is_some() {
+                        timer = s.clock.timer;
+                    }
+                });
+                if !timer.is_null() && PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE) == 0 {
+                    // Return to the pump for input, paint, worker messages and quit.
+                    match MsgWaitForMultipleObjectsEx(
+                        1,
+                        &timer,
+                        u32::MAX,
+                        QS_ALLINPUT,
+                        MWMO_INPUTAVAILABLE,
+                    ) {
+                        0 => {
+                            SendMessageW(hwnd, WM_TIMER, 2, 0);
+                            continue;
+                        }
+                        1 => continue,
+                        _ => return Err(io::Error::last_os_error().into()),
+                    }
+                }
+            }
             match GetMessageW(&mut msg, null_mut(), 0, 0) {
                 -1 => return Err(io::Error::last_os_error().into()),
                 0 => break,

@@ -13,6 +13,8 @@ You can also drag an HTML file onto ../target/release/viewer.exe. Supply one fil
 
 ## Rendering
 
+Embedded interactive applications can opt into [CSS transforms, opacity and perspective](../docs/interactive.md#css-transforms-and-opacity). See [Motion Studio](../example/motion-studio/README.md) for the animated stress test.
+
 [The viewer](src/viewer/render.rs) walks the document in source order. There are no required IDs, classes, text strings or page-specific coordinates. [The compiler](compiler/src/tree.rs) uses html5ever through scraper to parse HTML. It matches static selectors once per element, reuses matches across width intervals, and keeps parent styles only while needed by descendants. It interns strings and shares repeated attribute and style maps. The [cascade](compiler/src/css.rs) handles specificity, inline declarations, importance, source order, selected inherited properties and simple variable substitution. The [style adapter](src/style.rs) feeds Taffy layout. DirectWrite measures inline runs, wraps text and retains layouts for repaint. [Direct2D](src/graphics.rs) draws visible boxes and text. The [host](src/host.rs) sleeps between events, reflows on size or DPI changes and scrolls on wheel input.
 
 Supported features include block layout, common Flexbox settings, simple Grid tracks and integer repeats, pixel and percentage sizes, some viewport units, margins, padding, solid colors, basic borders, rounded rectangles, text spans and integer min/max-width media queries. Display none and the HTML hidden attribute suppress drawing. Stylesheet links must point to local files within the document directory or its subdirectories. Use UTF-8. No network requests or script execution are required.

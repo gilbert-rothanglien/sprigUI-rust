@@ -118,6 +118,10 @@ impl<'a> Element<'a> {
     pub fn attr(self, key: &str) -> Option<&'a str> {
         self.get(self.doc.row(self.index)[4], key)
     }
+    #[cfg(feature = "transforms")]
+    pub(super) fn style_id(self) -> usize {
+        self.styles[self.index] as usize
+    }
     pub fn css(self, key: &str) -> &'a str {
         self.get(self.styles[self.index], key).unwrap_or("")
     }

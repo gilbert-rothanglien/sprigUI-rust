@@ -8,3 +8,12 @@ pub mod viewer;
 
 #[cfg(not(feature = "live"))]
 pub mod compact;
+
+#[cfg(feature = "gpu3d")]
+pub mod gpu;
+
+#[cfg(all(feature = "animation", feature = "reactive"))]
+pub mod motion;
+
+#[cfg(feature = "transforms")]
+pub mod transform;

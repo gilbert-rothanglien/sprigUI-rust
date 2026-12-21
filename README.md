@@ -23,7 +23,8 @@ The default viewer opens **Field Notes**, the bundled journal. Resize the window
 | Preview a different HTML file | `cargo run --release --locked -- native/pages/check.html` |
 | Package the journal without the live parser | `cargo run --release --locked --no-default-features --bin viewer` |
 | Run native Form Studio | `cargo run --release --locked --bin studio` |
-| Explore animated 3D geometry | `cargo run --release --locked --manifest-path example/kinetic/Cargo.toml` |
+| Explore GPU-accelerated 3D | `cargo run --release --locked --manifest-path example/kinetic/Cargo.toml -- --gpu3d` |
+| Stress-test CSS transforms | `cargo run --release --locked --manifest-path example/motion-studio/Cargo.toml` |
 | Convert an image | `cargo run --release --locked --manifest-path example/image-converter/Cargo.toml` |
 
 ## How it works
@@ -37,8 +38,9 @@ This is a prototype with a [documented subset of HTML and CSS](native/README.md#
 
 ## Interactive examples
 
-- [Kinetic](example/kinetic/README.md) renders animated 3D knots, with drag rotation, multiple materials, wireframe and playback controls.
-- [Sprig Convert](example/image-converter/README.md) converts images locally. Both standalone examples have their own manifests and lockfiles under [example](example/).
+- [Kinetic](example/kinetic/README.md) renders animated 3D knots on CPU or Direct3D 11, with [CSS transitions and keyframes](docs/interactive.md#css-transitions-and-keyframes). See the [Kinetic benchmark](example/kinetic/BENCHMARKS.md).
+- [Motion Studio](example/motion-studio/README.md) animates 288 tiles and a perspective card using [CSS transforms](docs/interactive.md#css-transforms-and-opacity) and [Sprig Motion Core](docs/interactive.md#sprig-motion-core). The optional `motion-core` feature adds Rust timelines, easing, stagger and playback controls. See the [Kinetic and Motion Studio comparison](example/motion-studio/BENCHMARKS.md).
+- [Sprig Convert](example/image-converter/README.md) converts images locally. The standalone examples have their own manifests and lockfiles under [example](example/).
 
 ## Try the reactive reading queue
 
@@ -55,6 +57,8 @@ Start with the [interactive guide](docs/interactive.md) and the [image converter
 The opt-in [reactive build](docs/interactive.md#binding-rules) compiles text bindings, conditional elements, repeated rows and click handlers into Rust. Sprig Convert generates its format buttons from the codec list and reuses layout across text changes.
 
 For a read-only page, [package a single HTML file](native/README.md#package-a-single-page) with `SPRIG_HTML`. The sample converter has a separate manifest and lockfile to keep image codecs out of the framework workspace.
+
+For scroll triggers, labels, nested timelines, callbacks, springs and cubic paths, enable the [optional timeline extensions](docs/interactive.md#optional-timeline-extensions). See [extension benchmarks and demo commands](example/motion-studio/EXTENSIONS.md).
 
 ## Benchmarks
 
