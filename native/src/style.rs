@@ -64,6 +64,17 @@ pub fn layout<'a>(get: impl Fn(&str) -> &'a str) -> Style {
     let mut gap = get("gap").split_whitespace();
     let row = gap.next().unwrap_or("0");
     let col = gap.next().unwrap_or(row);
+    #[cfg(feature = "layout-extras")]
+    let (row, col) = (
+        match get("row-gap") {
+            "" => row,
+            v => v,
+        },
+        match get("column-gap") {
+            "" => col,
+            v => v,
+        },
+    );
     let mut s = Style {
         display: match get("display") {
             "grid" => Display::Grid,
@@ -117,14 +128,12 @@ pub fn layout<'a>(get: impl Fn(&str) -> &'a str) -> Style {
     }
     macro_rules! side {
         ($field:ident,$edge:literal) => {
-            if let v = get(concat!("margin-", $edge))
-                && !v.is_empty()
-            {
+            let v = get(concat!("margin-", $edge));
+            if !v.is_empty() {
                 s.margin.$field = len(v);
             }
-            if let v = get(concat!("padding-", $edge))
-                && !v.is_empty()
-            {
+            let v = get(concat!("padding-", $edge));
+            if !v.is_empty() {
                 s.padding.$field = dist(v);
             }
         };
@@ -133,6 +142,49 @@ pub fn layout<'a>(get: impl Fn(&str) -> &'a str) -> Style {
     side!(top, "top");
     side!(right, "right");
     side!(bottom, "bottom");
+    #[cfg(feature = "layout-extras")]
+    {
+        if get("box-sizing") == "content-box" {
+            s.box_sizing = taffy::style::BoxSizing::ContentBox;
+        }
+        let ratio = get("aspect-ratio");
+        if !ratio.is_empty() && ratio != "auto" {
+            let (a, b) = ratio.split_once('/').unwrap_or((ratio, "1"));
+            if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>())
+                && a > 0.
+                && b > 0.
+                && (a / b).is_finite()
+            {
+                s.aspect_ratio = Some(a / b);
+            }
+        }
+        if get("position") == "absolute" {
+            s.position = Position::Absolute;
+        }
+        if matches!(get("position"), "absolute" | "relative") {
+            let mut inset = edges(get("inset"), len);
+            macro_rules! offset {
+                ($side:ident) => {
+                    if !get(stringify!($side)).is_empty() {
+                        inset.$side = len(get(stringify!($side)));
+                    }
+                };
+            }
+            if get("inset").is_empty() {
+                inset = Rect {
+                    left: auto(),
+                    right: auto(),
+                    top: auto(),
+                    bottom: auto(),
+                };
+            }
+            offset!(top);
+            offset!(right);
+            offset!(bottom);
+            offset!(left);
+            s.inset = inset;
+        }
+    }
     s.flex_direction = match get("flex-direction") {
         "column" => FlexDirection::Column,
         "column-reverse" => FlexDirection::ColumnReverse,
@@ -174,6 +226,8 @@ pub fn layout<'a>(get: impl Fn(&str) -> &'a str) -> Style {
         s.align_items = AlignItems::CENTER;
     }
     match get("justify-content") {
+        #[cfg(feature = "layout-extras")]
+        "space-evenly" => s.justify_content = JustifyContent::SPACE_EVENLY,
         "space-between" => s.justify_content = JustifyContent::SPACE_BETWEEN,
         "center" => s.justify_content = JustifyContent::CENTER,
         _ => {}
@@ -201,4 +255,34 @@ fn repeated_tracks_and_gap() {
     assert_eq!(s.grid_template_columns.len(), 3);
     assert_eq!(s.gap.width, length(20.));
     assert_eq!(s.gap.height, length(8.));
+}
+
+#[test]
+#[cfg(feature = "layout-extras")]
+fn offsets_and_gap_overrides() {
+    let s = layout(|k| match k {
+        "position" => "absolute",
+        "inset" => "8px 12px",
+        "left" => "5%",
+        "gap" => "9px",
+        "column-gap" => "7px",
+        _ => "",
+    });
+    assert_eq!(s.position, Position::Absolute);
+    assert_eq!(s.inset.left, percent(0.05));
+    assert_eq!(s.inset.top, length(8.));
+    assert_eq!(s.gap.width, length(7.));
+    assert_eq!(s.gap.height, length(9.));
+}
+
+#[cfg(feature = "layout-extras")]
+#[test]
+fn content_box_and_ratio() {
+    let s = layout(|k| match k {
+        "box-sizing" => "content-box",
+        "aspect-ratio" => "16 / 9",
+        _ => "",
+    });
+    assert_eq!(s.box_sizing, taffy::style::BoxSizing::ContentBox);
+    assert_eq!(s.aspect_ratio, Some(16. / 9.));
 }

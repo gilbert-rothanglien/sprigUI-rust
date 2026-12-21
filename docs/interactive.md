@@ -2,7 +2,11 @@
 
 The [image converter](../example/image-converter) is the working example. Its application builds separately so it can use the compact host without enabling live HTML loading.
 
+See [compiler limits and regression checks](hardening.md) for the optional strict validator used in Kinetic and Motion Studio.
+
 ## Animated frames on Windows
+
+The [compact host runtime guide](runtime.md) describes window cleanup, the optional `graphics_device_lost` hook and the desktop test procedure.
 
 Enable the `animation` feature alongside `reactive` with default features disabled. In the compact host, implement `Application::animating` and `Application::advance`. Return true from `animating` during playback. Advance simulation using the elapsed `Duration` and draw in `paint`. See [Kinetic](../example/kinetic/src/main.rs).
 
@@ -140,10 +144,10 @@ Enable `gpu3d` to use [Pass](../native/src/gpu.rs). Create it once from trusted 
 
 ## Automatic state and two-way input
 
-Run the [reading queue](../native/examples/queue.rs) on Windows. The `probe` feature enables the example and benchmark fixtures. Production apps can depend on `reactive` alone.
+Run the [reading queue](../native/examples/queue.rs) on Windows. The `probe` feature enables the example and benchmark fixtures. Production apps with editable fields should enable `text-input`, which includes `reactive`. Use `reactive` alone for Windows apps without a text editor.
 
 ```powershell
-cargo run --locked --no-default-features --features reactive,probe --example queue
+cargo run --locked --no-default-features --features text-input,probe --example queue
 ```
 
 The [HTML](../native/examples/queue/index.html) supplies the field names. The build script calls `compile_file` and `reactive_rust`. Include the emitted Rust in the module with your application. Use fields named `ui: Viewer` and `state: SprigState`, initialized with `sprig_viewer()` and `SprigState::default()`. Put `sprig_model!();` inside the application's `impl Application` alongside `type Page = Page;`. Continue delegating clicks to `sprig_click!(self, page, x, y)`.
@@ -167,7 +171,7 @@ fn on_add(&mut self, _: Click) {
 
 Both hosts synchronize before painting. An edit or a click schedules a redraw. Workers still need to wake the host. The generated hook compares text, flags and ordered key/value pairs, cloning only changed text and lists. This scan costs time proportional to the data compared. Fields default to empty strings, false and empty lists. Set initial values on the model when using this mode. The generated state owns all its fields, so manual writes to those viewer slots will be replaced on the next sync.
 
-Click an input to focus it. A green outline indicates focus. Text and search inputs support committed Unicode characters and backspace at the end of a single line. The input and any matching `{draft}` displays update together. Selection, clipboard commands, cursor movement, per-row inputs and password fields are outside this implementation.
+With the [single-line editor](getting-started.md#text-input), click inside the field to place a blinking caret. Drag to select a range or double-click a word. Type to replace the selection. The input and matching `{draft}` displays update together. Bind each editable field to its own state key. With `text-input`, navigation and deletion follow grapheme boundaries. The compact Windows and Linux hosts support clipboard shortcuts. Use [native forms](getting-started.md#native-forms) for platform text editing and multiline controls. Repeated-row inputs and password editing remain unsupported.
 
 ## Reusable HTML fragments
 
@@ -178,7 +182,7 @@ Put `<button on:click="{{handler}}">{{label}}</button>` in `parts/action.html`. 
 <sprig-use src="action" handler="clear" label="Clear"></sprig-use>
 ```
 
-The compiler loads each fragment once, substitutes identifier props and applies the page stylesheet to the expanded elements. Names and values accept ASCII letters, digits, underscores and hyphens. Handler names must also meet the binding rules below. Fragments cannot nest. The returned dependency list includes the fragment paths. Register all paths with Cargo.
+The compiler loads each fragment once, substitutes identifier props and applies the page stylesheet to the expanded elements. Names and values accept ASCII letters, digits, underscores and hyphens. Handler names must also meet the binding rules below. Fragments can nest up to 32 levels with cycle detection. [Component scopes](getting-started.md#component-state) give each instance its own generated fields. The returned dependency list includes the fragment paths. Register all paths with Cargo.
 
 ## Keyed rows and painting
 
@@ -194,7 +198,7 @@ For a sibling package next to `native/`, use these manifest entries.
 
 ```toml
 [dependencies]
-sprig-native = { path = "../native", default-features = false, features = ["reactive"] }
+sprig-native = { path = "../native", default-features = false, features = ["text-input"] }
 
 [build-dependencies]
 sprig-compiler = { path = "../native/compiler" }

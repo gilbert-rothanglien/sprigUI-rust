@@ -3,7 +3,7 @@ use crate::Image;
 use std::fmt::Write;
 
 pub(crate) const PROPS: [&str; 3] = ["background-color", "border-color", "border-radius"];
-fn value(prop: &str, s: &str) -> Option<u32> {
+pub(crate) fn value(prop: &str, s: &str) -> Option<u32> {
     if prop == "border-radius" {
         return s.strip_suffix("px").unwrap_or(s).parse().ok();
     }

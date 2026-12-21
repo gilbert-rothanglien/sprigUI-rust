@@ -1,7 +1,7 @@
 use crate::Image;
 use std::{collections::BTreeMap, fmt::Write};
 
-fn name(s: &str) -> Result<&str, String> {
+pub(crate) fn name(s: &str) -> Result<&str, String> {
     if !s.starts_with(|c: char| c.is_ascii_lowercase())
         || !s
             .bytes()
@@ -24,11 +24,31 @@ impl Image {
     fn emit_reactive(&self, transforms: bool) -> Result<String, String> {
         let mut source = self.rust();
         let mut slots = BTreeMap::new();
+        let mut forms = crate::forms::Forms::default();
         let mut clicks = BTreeMap::new();
         // [text slot, visibility flag, row source, handler, flags].
         // Flag 1 binds the row key, flag 2 suppresses a literal {field} fallback.
         let mut plan = vec![[0u16; 5]; self.nodes.len()];
         let mut scope = None;
+        let mut list_key = "";
+        let has_forms = self.nodes.iter().any(|n| {
+            let has = |key: &str| {
+                self.maps[n[4] as usize]
+                    .iter()
+                    .any(|(k, _)| self.strings[*k as usize] == key)
+            };
+            has("native")
+                || has("bind:checked")
+                || has("bind:value")
+                    && (matches!(self.strings[n[2] as usize].as_str(), "textarea" | "select")
+                        || self.maps[n[4] as usize].iter().any(|(k, v)| {
+                            self.strings[*k as usize] == "type"
+                                && self.strings[*v as usize] == "radio"
+                        }))
+        }) || self
+            .strings
+            .iter()
+            .any(|s| matches!(s.as_str(), "overflow" | "overflow-y"));
         for (i, &[_, end, tag, _, attrs]) in self.nodes.iter().enumerate() {
             if tag == 0 {
                 continue;
@@ -67,6 +87,7 @@ impl Image {
                     return Err("nested lists are unsupported".into());
                 }
                 let (item, list) = expr.split_once(" in ").unwrap();
+                list_key = name(list)?;
                 scope = Some((end as usize, name(item)?));
                 plan[i][2] = slot(list, "List")?;
             }
@@ -81,6 +102,39 @@ impl Image {
                 && attr("id") == Some(format!("{{{item}.key}}").as_str())
             {
                 plan[i][4] = 1;
+            }
+            let node = self.strings[tag as usize].as_str();
+            let checked = attr("bind:checked");
+            if checked.is_some()
+                && (node != "input"
+                    || attr("type") != Some("checkbox")
+                    || attr("bind:value").is_some())
+            {
+                return Err("bind:checked requires a checkbox".into());
+            }
+            if attr("native").is_some()
+                || checked.is_some()
+                || matches!(node, "textarea" | "select") && attr("bind:value").is_some()
+                || node == "input" && attr("type") == Some("radio") && attr("bind:value").is_some()
+            {
+                if attr("data-bind").is_some() {
+                    return Err("native controls cannot use data-bind".into());
+                }
+                if let Some(key) = checked.or_else(|| attr("bind:value")) {
+                    if let Some((_, item)) = scope {
+                        if key != item {
+                            return Err(format!("bind repeated controls to {item}"));
+                        }
+                    } else {
+                        slot(key, if checked.is_some() { "Flag" } else { "Text" })?;
+                    }
+                }
+                plan[i][4] |= 8;
+                forms.add(self, i, scope.map(|_| list_key), false)?;
+                continue;
+            }
+            if has_forms && (attr("on:click").is_some() || attr("bind:value").is_some()) {
+                forms.add(self, i, scope.map(|_| list_key), true)?;
             }
             let mut binding = attr("data-bind");
             if let Some(key) = attr("bind:value") {
@@ -152,8 +206,14 @@ impl Image {
         writeln!(source,"}} impl SprigState {{pub fn sync(&self,ui:&mut sprig_native::viewer::Viewer)->bool{{{sync}ui.needs_layout()}}}}").unwrap();
         source.push_str("#[allow(unused_macros)] macro_rules! sprig_model {()=>{fn sync(&mut self)->bool{self.state.sync(&mut self.ui)} fn focus_at(&mut self,page:&Self::Page,x:f32,y:f32){self.ui.focus_at(page,x,y);}");
         if !edits.is_empty() {
-            write!(source,"fn character(&mut self,c:char)->bool{{let target=match self.ui.focused(){{{edits}_=>return false}};sprig_native::viewer::edit_text(target,c)}}").unwrap();
+            source.push_str("fn editor_focused(&self)->bool{self.ui.focused()!=0}");
+            write!(source,"fn clipboard(&mut self,paste:Option<&str>)->Option<String>{{let target=match self.ui.focused(){{{edits}_=>return None}};self.ui.edit_clipboard(target,paste)}}").unwrap();
+            write!(source,"fn character(&mut self,c:char)->bool{{let target=match self.ui.focused(){{{edits}_=>return false}};self.ui.edit_character(target,c)}}").unwrap();
         }
+        if !edits.is_empty() {
+            source.push_str("fn input_pointer(&mut self,p:&Self::Page,x:f32,drag:bool,word:bool)->bool{self.ui.input_pointer(p,x,drag,word)} fn input_blink(&mut self,blur:bool)->bool{self.ui.input_blink(blur)} fn input_nav(&mut self,key:&str,shift:bool)->bool{self.ui.input_nav(key,shift)}");
+        }
+        forms.emit(&mut source);
         source.push_str("};}");
         let mut motion = self.motion()?;
         if transforms {

@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="style.css">
+<style>
+input { width: 100%; min-height: 54px; padding: 14px 16px; background: #ffffff; color: #142337; border-radius: 8px; font-size: 1.25rem; margin: 1.5rem 0; box-sizing: border-box; }
+.preview { margin-bottom: 20px; font-size: 20px; }
+@media screen and (width < 600px) { input { padding: 12px; } }
+</style></head>
+<body>
+<main>
+<p class="kicker">SPRIG   /   INPUT</p>
+<h1>Edit a title</h1>
+<input id="title" bind:value="title" placeholder="Type a title">
+<p class="preview" data-bind="title"></p>
+<sprig-use src="button" action="clear" label="Clear"></sprig-use>
+</main>
+</body></html>

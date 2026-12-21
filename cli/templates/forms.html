@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="style.css">
+<style>
+body { padding: 16px; background: #101526; }
+main { padding: 24px; background: #1d2841; border-radius: 18px; }
+.kicker { color: #a9b9fc; }
+.subtitle { color: #c9d5f1; margin: 8px 0 16px; }
+.field-label { color: #e6edf9; font-size: 13px; margin-top: 8px; }
+#review { background: #afbcff; color: #162245; }
+#send { background: #34415c; color: #dbe3fa; }
+input, select, textarea, button { display: block; width: 100%; height: 40px; margin: 8px 0; background: #425973; padding: 0; }
+textarea { height: 112px; }
+input, textarea, select { font-size: 16px; color: #10243a; background-color: #edf5ff; padding: 0 9px; }
+#title { font-size: 18px; font-weight: bold; }
+#more { height: 232px; overflow-y: auto; margin-top: 16px; padding: 8px; background: #172739; }
+#rows { height: 138px; overflow: auto; }
+#add, #reverse { color: #ffffff; background: #355476; }
+#status { color: #97ebc5; font-size: 16px; }
+.row { display: flex; gap: 6px; }
+.row input { flex: 1; }
+.row button { width: 90px; }
+input:focus, select:focus, textarea:focus, button:focus { border-color: #97ebc5; }
+input:checked { border-color: #ffc666; }
+button:hover { border-color: #67b7ff; }
+button:disabled { border-color: #8291a8; }
+#result { color: #97ebc5; margin-top: 8px; }
+</style></head>
+<body><main>
+<p class="kicker">RELEASE DESK / DRAFT</p>
+<h1>Release notes</h1>
+<p class="subtitle">Draft an update, organize the highlights, and preview it before publishing.</p>
+<p class="field-label">RELEASE TITLE</p>
+<input native id="title" placeholder="Release title" bind:value="title">
+<p class="field-label">RELEASE NOTES</p>
+<textarea id="notes" bind:value="notes"></textarea>
+<p class="field-label">CHANNEL</p>
+<select id="channel" bind:value="channel"><option value="stable">Stable</option><option value="beta">Beta</option></select>
+<p class="field-label">NOTIFICATIONS AND AUDIENCE</p>
+<input id="notify" type="checkbox" aria-label="Notify subscribers" bind:checked="notify">
+<input id="public" type="radio" aria-label="Public" value="public" bind:value="audience">
+<input id="team" type="radio" aria-label="Team only" value="team" bind:value="audience">
+<button native id="review" on:click="review">Preview release</button>
+<button native disabled id="send" on:click="review">Publish (disabled)</button>
+<p id="result" data-bind="result"></p>
+<section id="more">
+<p class="kicker">HIGHLIGHTS</p>
+<button id="add" on:click="add">Add highlight</button>
+<div id="rows">
+<div class="row" for="line in highlights">
+<input native bind:value="line">
+<button native on:click="remove">Remove</button>
+</div>
+</div>
+<button id="reverse" on:click="reverse">Reverse order</button>
+<p id="status" data-bind="status"></p>
+</section>
+</main></body></html>

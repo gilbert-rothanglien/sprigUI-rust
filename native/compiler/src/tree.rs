@@ -14,17 +14,45 @@ pub struct Image {
     pub unmatched: usize,
 }
 
-fn small(n: usize) -> u16 {
-    u16::try_from(n).expect("static DOM table exceeds 65535 entries")
+/// Compact tables reserve the all-ones index as a sentinel.
+pub const TABLE_LIMIT: usize = u16::MAX as usize;
+/// Number of retained element levels including html and body.
+pub const DEPTH_LIMIT: usize = 128;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CompileError {
+    TableFull(&'static str),
+    TooDeep,
 }
-#[derive(Default)]
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TableFull(name) => write!(f, "{name} exceeds {TABLE_LIMIT} entries"),
+            Self::TooDeep => write!(f, "document exceeds {DEPTH_LIMIT} element levels"),
+        }
+    }
+}
+impl std::error::Error for CompileError {}
+
 struct Pool<T> {
     ids: BTreeMap<T, u16>,
+    name: &'static str,
 }
 impl<T: Ord> Pool<T> {
-    fn id(&mut self, t: T) -> u16 {
-        let next = small(self.ids.len());
-        *self.ids.entry(t).or_insert(next)
+    fn new(name: &'static str) -> Self {
+        Self {
+            ids: BTreeMap::new(),
+            name,
+        }
+    }
+    fn id(&mut self, t: T) -> Result<u16, CompileError> {
+        use std::collections::btree_map::Entry;
+        let next = self.ids.len();
+        match self.ids.entry(t) {
+            Entry::Occupied(e) => Ok(*e.get()),
+            Entry::Vacant(e) if next < TABLE_LIMIT => Ok(*e.insert(next as u16)),
+            _ => Err(CompileError::TableFull(self.name)),
+        }
     }
     fn finish(self) -> Vec<T> {
         let mut values: Vec<_> = self.ids.into_iter().collect();
@@ -34,19 +62,28 @@ impl<T: Ord> Pool<T> {
 }
 
 impl Pool<String> {
-    fn intern(&mut self, text: &str) -> u16 {
+    fn intern(&mut self, text: &str) -> Result<u16, CompileError> {
         if let Some(&id) = self.ids.get(text) {
-            return id;
+            return Ok(id);
         }
         self.id(text.to_owned())
     }
 }
 
+/// Compatibility helper for known-good templates. Panics on compact format limits.
+/// Use try_compile for fallible input.
 pub fn compile(input: &str) -> Image {
+    try_compile(input).expect("document exceeds Sprig format limits")
+}
+
+pub fn try_compile(input: &str) -> Result<Image, CompileError> {
     compile_with(input, |_| None)
 }
 
-fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Image {
+fn compile_with(
+    input: &str,
+    mut load: impl FnMut(&str) -> Option<String>,
+) -> Result<Image, CompileError> {
     let doc = Html::parse_document(input);
     let mut sheet = Sheet::default();
     for style in doc.select(&Selector::parse("style, link[href]").unwrap()) {
@@ -61,10 +98,10 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
         }
     }
     let mut result = Image::default();
-    let mut strings = Pool::default();
-    strings.id(String::new());
-    let mut maps = Pool::default();
-    maps.id(Vec::new());
+    let mut strings = Pool::new("string table");
+    strings.id(String::new())?;
+    let mut maps = Pool::new("map table");
+    maps.id(Vec::new())?;
     let mut stack = Vec::new();
     let mut elements = Vec::new();
     let mut skip = 0;
@@ -75,7 +112,7 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
                     skip -= 1;
                 } else if n.value().is_element() {
                     let i: usize = stack.pop().unwrap();
-                    let end = small(result.nodes.len());
+                    let end = result.nodes.len() as u16;
                     result.nodes[i][1] = end;
                 }
                 continue;
@@ -87,28 +124,38 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
             continue;
         }
         let idx = result.nodes.len();
-        let parent = stack.last().copied().map(small).unwrap_or(u16::MAX);
+        // Only elements and text occupy slots. Check before narrowing indices.
+        let parent = stack.last().map_or(u16::MAX, |&i| i as u16);
         if let Some(el) = ElementRef::wrap(node) {
             let tag = el.value().name();
             if matches!(tag, "head" | "style" | "script" | "template" | "link") {
                 skip = 1;
                 continue;
             }
+            if stack.len() >= DEPTH_LIMIT {
+                return Err(CompileError::TooDeep);
+            }
+            if idx >= TABLE_LIMIT {
+                return Err(CompileError::TableFull("node table"));
+            }
             let mut attrs: Vec<_> = el.value().attrs().filter(|(k, _)| *k != "style").collect();
             attrs.sort_unstable();
             let attrs = maps.id(attrs
                 .into_iter()
-                .map(|(k, v)| (strings.intern(k), strings.intern(v)))
-                .collect());
+                .map(|(k, v)| Ok((strings.intern(k)?, strings.intern(v)?)))
+                .collect::<Result<Vec<_>, CompileError>>()?)?;
             result
                 .nodes
-                .push([parent, 0, strings.intern(tag), 0, attrs]);
+                .push([parent, 0, strings.intern(tag)?, 0, attrs]);
             stack.push(idx);
             elements.push(Some(el));
         } else if let Some(text) = node.value().as_text() {
+            if idx >= TABLE_LIMIT {
+                return Err(CompileError::TableFull("node table"));
+            }
             result
                 .nodes
-                .push([parent, small(idx + 1), 0, strings.intern(text), 0]);
+                .push([parent, (idx + 1) as u16, 0, strings.intern(text)?, 0]);
             elements.push(None);
         }
     }
@@ -118,6 +165,7 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
     drop(doc);
     for &width in &sheet.boundaries {
         let empty = Style::new();
+        let mut root_font = 16.;
         // Children only need their live ancestors, even on very wide trees.
         let mut styles: Vec<(usize, Style)> = Vec::new();
         let mut ids = Vec::with_capacity(matches.len());
@@ -130,13 +178,17 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
                 ids.push(0);
                 continue;
             };
-            let style = sheet.cascade(el, parent, width);
+            let mut style = sheet.cascade(el, parent, width);
+            let size = crate::css::lengths(&mut style, parent, root_font);
+            if i == 0 {
+                root_font = size;
+            }
             let entries = style
                 .iter()
                 .filter(|(k, _)| !k.starts_with("--"))
-                .map(|(k, v)| (strings.intern(k), strings.intern(v)))
-                .collect();
-            ids.push(maps.id(entries));
+                .map(|(k, v)| Ok((strings.intern(k)?, strings.intern(v)?)))
+                .collect::<Result<Vec<_>, CompileError>>()?;
+            ids.push(maps.id(entries)?);
             let end = result.nodes[i][1] as usize;
             if end > i + 1 {
                 styles.push((end, style));
@@ -150,7 +202,7 @@ fn compile_with(input: &str, mut load: impl FnMut(&str) -> Option<String>) -> Im
     result.maps = maps.finish();
     result.keyframes = sheet.keyframes;
     result.skipped = sheet.skipped;
-    result
+    Ok(result)
 }
 
 /// Load a trusted local document. Stylesheets must stay in the document directory tree.
@@ -193,7 +245,10 @@ pub fn compile_file(path: &std::path::Path) -> std::io::Result<(Image, Vec<std::
     });
     match error {
         Some(e) => Err(e),
-        None => Ok((image, inputs)),
+        None => Ok((
+            image.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+            inputs,
+        )),
     }
 }
 
@@ -243,4 +298,26 @@ fn repeated_width_rows_are_emitted_once() {
     assert_eq!(source.matches("static R0:").count(), 1);
     assert!(source.contains("(0,R0)"));
     assert!(source.contains("(901,R0)"));
+}
+
+#[test]
+fn full_intern_pools_reuse_known_values() {
+    let mut pool = Pool::new("map table");
+    for i in 0..TABLE_LIMIT {
+        assert_eq!(pool.id(i), Ok(i as u16))
+    }
+    assert_eq!(pool.id(0), Ok(0));
+    assert_eq!(
+        pool.id(TABLE_LIMIT),
+        Err(CompileError::TableFull("map table"))
+    );
+    let mut strings = Pool::new("string table");
+    for i in 0..TABLE_LIMIT {
+        strings.intern(&i.to_string()).unwrap();
+    }
+    assert_eq!(strings.intern("0"), Ok(0));
+    assert_eq!(
+        strings.intern("new"),
+        Err(CompileError::TableFull("string table"))
+    );
 }

@@ -135,6 +135,12 @@ impl Scene {
         false
     }
     #[cfg(feature = "gpu")]
+    pub fn discard_device(&mut self) {
+        self.pass = None;
+        self.last = None;
+        self.width = 0;
+    }
+    #[cfg(feature = "gpu")]
     pub fn enable_gpu(&mut self) -> windows::core::Result<()> {
         self.install(Self::create_pass()?)
     }

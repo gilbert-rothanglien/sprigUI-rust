@@ -22,7 +22,7 @@ sprig-compiler = { path = "../../native/compiler" }
 [profile.release]
 opt-level = 3
 strip = true
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 
 # Keep the rendering engine compact.
@@ -31,6 +31,3 @@ opt-level = "s"
 
 [profile.release.package.taffy]
 opt-level = "z"
-
-[profile.release.package.sprig-motion-studio]
-opt-level = "s"

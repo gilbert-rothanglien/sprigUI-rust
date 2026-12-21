@@ -109,3 +109,25 @@ fn queue_workflow() {
     click(&mut app, "title");
     assert!(app.state.entries.is_empty());
 }
+
+#[cfg(all(test, feature = "text-input", not(feature = "live")))]
+#[test]
+fn select_and_replace_words() {
+    let (g, _) = Graphics::mapped_bitmap(1040, 700).unwrap();
+    let mut app = Queue::new();
+    app.state.draft = "Sprig Native".into();
+    app.sync();
+    let p = app.layout(&g, 1040, 700.).unwrap();
+    let b = app.ui.bounds(&p, "title").unwrap();
+    app.focus_at(&p, b.x + 22., b.y + 10.);
+    assert!(app.input_pointer(&p, b.x + 22., false, true));
+    assert!(app.character('X'));
+    assert_eq!(app.state.draft, "X Native");
+    assert!(app.character('\x01'));
+    assert!(app.character('é'));
+    assert!(app.character('🦀'));
+    assert_eq!(app.state.draft, "é🦀");
+    assert!(app.input_blink(false));
+    assert!(app.input_blink(true));
+    assert!(!app.character('x'));
+}

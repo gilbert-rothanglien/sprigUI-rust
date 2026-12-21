@@ -1,12 +1,30 @@
 # Sprig Native
 
-A Windows desktop UI framework written in Rust. Describe a window with HTML and CSS, use Rust for interaction, and draw directly with Direct2D and DirectWrite.
+Describe a native desktop app with HTML and CSS and handle interactions in Rust. Windows uses Direct2D and DirectWrite. The experimental Linux backend runs the generated counter and 3D starters with GTK 3 and Cairo.
 
 [Quick start](#quick-start) · [Build an interactive app](docs/interactive.md) · [Supported HTML and CSS](native/README.md#rendering) · [Benchmarks](#benchmarks) · [License](LICENSE)
 
 **Sprig Native is the default framework on `main`.** It runs without WebView2 or a JavaScript engine. The previous browser-based implementation and its build guide are preserved on [`legacy-webview2`](https://github.com/gilbert-rothanglien/sprigUI-rust/tree/legacy-webview2).
 
 ## Quick start
+
+[Generate a new app on Windows or Linux](docs/getting-started.md) with the Sprig CLI. From a local checkout with the platform prerequisites installed, run
+
+```sh
+cargo install --path cli --locked
+sprig new my-counter
+cd my-counter
+sprig check
+sprig dev
+```
+
+The [development preview](docs/getting-started.md#development-preview) rebuilds and restarts on edits. Use `sprig run` for a single launch. The [counter starter](docs/getting-started.md#component-state) demonstrates typed messages, lifecycle hooks and named fragment slots.
+
+Try `sprig new my-editor --template input` for a [bound text field](docs/getting-started.md#text-input) with a blinking caret and drag selection.
+
+Use `sprig new my-form --template forms` for [native forms](docs/getting-started.md#native-forms) with a multiline editor, dropdown, checkboxes, radio buttons, keyboard navigation and scrolling on Windows and Linux.
+
+### Windows viewer and examples
 
 Use Windows x64, stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools and a Windows SDK. Run these commands in PowerShell. The first build downloads Cargo dependencies.
 
@@ -59,6 +77,12 @@ The opt-in [reactive build](docs/interactive.md#binding-rules) compiles text bin
 For a read-only page, [package a single HTML file](native/README.md#package-a-single-page) with `SPRIG_HTML`. The sample converter has a separate manifest and lockfile to keep image codecs out of the framework workspace.
 
 For scroll triggers, labels, nested timelines, callbacks, springs and cubic paths, enable the [optional timeline extensions](docs/interactive.md#optional-timeline-extensions). See [extension benchmarks and demo commands](example/motion-studio/EXTENSIONS.md).
+
+## Regression checks
+
+See [Windows runtime hardening](docs/runtime.md) for compact host cleanup, graphics recovery, desktop stress tests and p99 measurements.
+
+See [compiler limits and Windows regression checks](docs/hardening.md) for fallible HTML compilation, strict template checks and the paired Kinetic and Motion Studio measurements. Run `cargo test --locked -p sprig-compiler` to test the format limits without opening a window.
 
 ## Benchmarks
 

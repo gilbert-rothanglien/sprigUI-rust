@@ -28,7 +28,11 @@ enum Value {
 
 #[derive(Default)]
 pub(super) struct State {
+    #[cfg(feature = "forms")]
+    pub scroll_memory: crate::forms::Memory,
     pub focus: u16,
+    #[cfg(feature = "text-input")]
+    pub editor: Cell<crate::edit::Edit>,
     plan: &'static [[u16; 5]],
     uses: &'static [u16],
     values: Vec<Value>,
@@ -42,6 +46,13 @@ pub(super) struct State {
 impl State {
     pub fn record(&self, n: Element) -> [u16; 5] {
         self.plan.get(n.index).copied().unwrap_or_default()
+    }
+    #[cfg(feature = "text-input")]
+    pub fn input_value(&self, id: u16) -> &str {
+        match self.values.get(id as usize) {
+            Some(Value::Label(s)) => s,
+            _ => "",
+        }
     }
     pub fn active(&self) -> bool {
         !self.plan.is_empty()
@@ -110,6 +121,16 @@ impl State {
     }
 }
 impl Viewer {
+    pub fn edit_clipboard(&mut self, _text: &mut String, _paste: Option<&str>) -> Option<String> {
+        #[cfg(feature = "text-input")]
+        {
+            self.state.editor.get_mut().clipboard(_text, _paste)
+        }
+        #[cfg(not(feature = "text-input"))]
+        {
+            None
+        }
+    }
     pub fn compiled(tables: Tables, plan: &'static [[u16; 5]], uses: &'static [u16]) -> Self {
         let mut ui = Self::new(Document::embedded(tables));
         ui.state.plan = plan;
@@ -143,6 +164,22 @@ impl Viewer {
     }
     pub fn needs_layout(&self) -> bool {
         self.state.dirty.iter().any(Cell::get)
+    }
+}
+
+#[cfg(not(feature = "text-input"))]
+impl Viewer {
+    pub fn edit_character(&mut self, text: &mut String, c: char) -> bool {
+        edit_text(text, c)
+    }
+    pub fn input_pointer(&mut self, _: &super::Page, _: f32, _: bool, _: bool) -> bool {
+        false
+    }
+    pub fn input_blink(&mut self, _: bool) -> bool {
+        false
+    }
+    pub fn input_nav(&mut self, _: &str, _: bool) -> bool {
+        false
     }
 }
 

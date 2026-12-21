@@ -1,5 +1,5 @@
 use std::{env, fmt::Write, fs, path::PathBuf};
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=ui");
     let mut cells = String::new();
     for y in 0..12 {
@@ -19,11 +19,11 @@ fn main() {
             "</style>",
             concat!(include_str!("ui/timeline.css"), "</style>"),
         );
-    let page = sprig_compiler::compile(&html);
-    assert!(page.skipped.is_empty(), "{:?}", page.skipped);
+    let page = sprig_compiler::try_compile(&html)?;
+    page.validate_strict()?;
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("studio.rs"),
-        page.reactive_rust_with_transforms().unwrap(),
-    )
-    .unwrap();
+        page.reactive_rust_with_transforms()?,
+    )?;
+    Ok(())
 }

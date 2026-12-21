@@ -1,0 +1,48 @@
+
+use sprig_native::viewer::{Click, Viewer, Page};
+#[cfg(windows)]
+use sprig_native::{graphics::Graphics, host::Application};
+#[cfg(target_os="linux")]
+use sprig_native::viewer::Application;
+
+struct App {
+    ui: Viewer,
+    state: SprigState,
+    model: Model,
+}
+impl Application for App {
+    type Page = Page;
+    sprig_model!();
+    fn click(&mut self, page: &Page, x: f32, y: f32) {
+        sprig_click!(self, page, x, y);
+    }
+    #[cfg(windows)]
+    fn layout(&self, g: &Graphics, w: u32, h: f32) -> sprig_native::AppResult<Page> {
+        self.ui.layout(g, w, h)
+    }
+    #[cfg(windows)]
+    fn paint(&self, g: &Graphics, page: &Page, height: f32) -> sprig_native::AppResult<()> {
+        $paint
+    }
+    #[cfg(windows)]
+    fn scroll_by(&mut self, page: &Page, height: f32, delta: f32) {
+        self.ui.scroll_by(page, height, delta);
+    }
+    #[cfg(target_os="linux")]
+    fn ui(&self) -> &Viewer { &self.ui }
+    #[cfg(target_os="linux")]
+    fn image(&self) -> Option<(&str,u32,u32,&[u8])> { $pixels }
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = App {
+        ui: sprig_viewer(),
+        state: SprigState::default(),
+        model: Model::default(),
+    };
+    app.setup();
+    let title=env!("CARGO_PKG_NAME");
+    #[cfg(windows)]
+    return sprig_native::compact::run(app,title,std::time::Instant::now());
+    #[cfg(target_os="linux")]
+    return sprig_native::run_linux(app,title);
+}

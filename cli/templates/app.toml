@@ -1,0 +1,23 @@
+[package]
+name = "$name"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+sprig-native = { path = "$sdk/native", default-features = false, features = ["text-input", "layout-extras"] }
+
+[build-dependencies]
+sprig-compiler = { path = "$sdk/native/compiler" }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+
+[profile.release.package.sprig-native]
+opt-level = "s"
+
+[profile.release.package.taffy]
+opt-level = "z"

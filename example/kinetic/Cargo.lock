@@ -1468,6 +1468,7 @@ dependencies = [
 name = "sprig-native"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "sprig-compiler",
  "taffy",
  "tao",

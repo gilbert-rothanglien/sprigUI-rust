@@ -521,6 +521,22 @@ impl Graphics {
             Ok(())
         }
     }
+    #[cfg(feature = "text-input")]
+    pub(crate) fn input_clip(&self, b: Box2, draw: impl FnOnce()) {
+        unsafe {
+            self.surface.PushAxisAlignedClip(
+                &D2D_RECT_F {
+                    left: b.x,
+                    top: b.y,
+                    right: b.x + b.w,
+                    bottom: b.y + b.h,
+                },
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
+            draw();
+            self.surface.PopAxisAlignedClip();
+        }
+    }
     pub fn draw_paragraph(&self, x: f32, y: f32, layout: &IDWriteTextLayout) {
         unsafe {
             self.surface.DrawTextLayout(

@@ -1,0 +1,64 @@
+name: Windows regression checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: reference
+          ref: ${{ github.event.pull_request.base.sha || github.event.before || 'b350b2dc5a097bf26dd239f0f08629a4a1a108c9' }}
+          persist-credentials: false
+      - name: Formatting and compiler tests
+        run: |
+          cargo fmt --all --check
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --workspace
+      - name: Build generated apps
+        run: |
+          cargo build --locked -p sprig-cli
+          if ($LASTEXITCODE) { exit 1 }
+          $env:CARGO_TARGET_DIR = "$PWD/target"
+          foreach ($name in 'counter','scene','input','forms') {
+            ./target/debug/sprig.exe new "target/windows-$name" --template $name
+            if ($LASTEXITCODE) { exit 1 }
+            cargo build --manifest-path "target/windows-$name/Cargo.toml"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Embedded renderer and reactive tests
+        env:
+          SPRIG_STRICT: '1'
+        run: |
+          cargo test --locked -p sprig-native --no-default-features --features motion-advanced,gpu3d,probe,layout-extras,forms --lib --test bundle --test reactive --test milestone --example queue
+      - name: Check optional engines independently
+        run: |
+          cargo check --locked --no-default-features --lib
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($feature in 'reactive','transforms','motion-core','motion-scroll','motion-sequence','motion-physics','gpu3d') {
+            cargo check --locked --no-default-features --features $feature --lib
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Compare release size and software frames on the same runner
+        run: ./scripts/regression.ps1 -BaselineRoot ../reference -SoftwareOnly -Pairs 3
+      - name: Exercise optional Motion Studio configurations
+        run: |
+          cargo test --locked --release --manifest-path example/motion-studio/Cargo.toml --no-default-features -- --test-threads=1
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --release --manifest-path example/motion-studio/Cargo.toml --features advanced -- --test-threads=1

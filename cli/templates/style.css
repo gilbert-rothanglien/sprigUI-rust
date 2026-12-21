@@ -1,0 +1,11 @@
+body { margin: 0; padding: 48px; background: #121b26; color: #eff5fa; font-family: Segoe UI; }
+main { max-width: 540px; margin: 0 auto; padding: 32px; background: #203044; border-radius: 20px; }
+p, h1 { margin: 0; }
+.kicker { font-size: 13px; color: #97ebc5; }
+h1 { font-size: 32px; margin-top: 12px; }
+.count { font-size: 76px; margin: 24px 0; }
+.actions { display: flex; column-gap: 12px; }
+button { background: #384e65; color: #ffffff; padding: 14px 24px; font-size: 17px; border-radius: 10px; }
+#add, #rotate { background: #97ebc5; color: #102b26; }
+#scene { width: 256px; height: 256px; margin: 16px 0; }
+@media(max-width: 600px) { body { padding: 12px; } main { padding: 18px; } }

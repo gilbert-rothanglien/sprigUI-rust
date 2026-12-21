@@ -24,6 +24,7 @@ pub struct Sheet {
 pub struct Matches {
     indices: Vec<usize>,
     inline: Vec<Declaration>,
+    dimensions: [Option<u32>; 2],
 }
 
 fn raw<'i>(p: &mut Parser<'i>) -> Result<&'i str, ParseError<()>> {
@@ -32,10 +33,14 @@ fn raw<'i>(p: &mut Parser<'i>) -> Result<&'i str, ParseError<()>> {
     Ok(p.slice_from(start).trim())
 }
 
-fn declarations(input: &str) -> Vec<Declaration> {
+fn declarations(input: &str, skipped: &mut Vec<String>) -> Vec<Declaration> {
     let mut list = Vec::new();
     let mut p = Parser::new(input);
     while !p.is_exhausted() {
+        if p.try_parse(|p| p.expect_semicolon()).is_ok() {
+            continue;
+        }
+        let start = p.position();
         let decl: Result<_, ParseError<()>> = p.parse_until_after(Delimiter::Semicolon, |part| {
             let mut name = part.expect_ident_cloned()?.to_string();
             if !name.starts_with("--") {
@@ -76,6 +81,11 @@ fn declarations(input: &str) -> Vec<Declaration> {
             && !d.1.is_empty()
         {
             list.push(d);
+        } else {
+            skipped.push(format!(
+                "invalid declaration {:?}",
+                p.slice_from(start).trim()
+            ));
         }
     }
     list
@@ -83,18 +93,124 @@ fn declarations(input: &str) -> Vec<Declaration> {
 
 fn media(header: &str) -> Option<(u32, u32)> {
     let lower = header.to_ascii_lowercase();
-    let condition = lower
-        .strip_prefix("@media")?
-        .trim()
-        .strip_prefix('(')?
-        .strip_suffix(')')?;
-    let (key, v) = condition.split_once(':')?;
-    let width = v.trim().strip_suffix("px")?.trim().parse().ok()?;
-    match key.trim() {
-        "max-width" => Some((0, width)),
-        "min-width" => Some((width, u32::MAX)),
-        _ => None,
+    let conditions = lower.strip_prefix("@media")?.trim();
+    let (mut min, mut max) = (0, u32::MAX);
+    for (i, clause) in conditions.split("and").enumerate() {
+        let clause = clause.trim();
+        if i == 0 && matches!(clause, "screen" | "all" | "only screen") {
+            continue;
+        }
+        let expr = clause.strip_prefix('(')?.strip_suffix(')')?.trim();
+        let (op, v) = if let Some((key, value)) = expr.split_once(':') {
+            (
+                match key.trim() {
+                    "min-width" => ">=",
+                    "max-width" => "<=",
+                    "width" => "=",
+                    _ => return None,
+                },
+                value,
+            )
+        } else {
+            let rest = expr.strip_prefix("width")?.trim_start();
+            let op = [">=", "<=", ">", "<", "="]
+                .into_iter()
+                .find(|op| rest.starts_with(op))?;
+            (op, &rest[op.len()..])
+        };
+        let px = v.trim().strip_suffix("px")?.trim().parse::<u32>().ok()?;
+        match op {
+            ">=" => min = min.max(px),
+            "<=" => max = max.min(px),
+            ">" => min = min.max(px.checked_add(1)?),
+            "<" => max = max.min(px.checked_sub(1)?),
+            _ => {
+                min = min.max(px);
+                max = max.min(px);
+            }
+        }
     }
+    Some((min, max))
+}
+
+// Resolve font-relative lengths once per compiled width variant.
+pub fn lengths(style: &mut Style, parent: &Style, root: f32) -> f32 {
+    fn pixels(v: &str) -> Option<f32> {
+        v.strip_suffix("px")?
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite())
+    }
+    fn relative(v: &str, em: f32, rem: f32, font: bool) -> Option<f32> {
+        let (number, unit) = if let Some(n) = v.strip_suffix("rem") {
+            (n, rem)
+        } else if let Some(n) = v.strip_suffix("em") {
+            (n, em)
+        } else if font {
+            (v.strip_suffix('%')?, em / 100.)
+        } else {
+            return None;
+        };
+        let result = number.parse::<f32>().ok()? * unit;
+        result.is_finite().then_some(result)
+    }
+    let parent_size = parent
+        .get("font-size")
+        .and_then(|s| pixels(s))
+        .unwrap_or(16.);
+    if let Some(value) = style.get_mut("font-size")
+        && let Some(px) = relative(value, parent_size, root, true)
+    {
+        *value = format!("{px}px");
+    }
+    let size = style
+        .get("font-size")
+        .and_then(|s| pixels(s))
+        .unwrap_or(parent_size);
+    for (name, v) in style.iter_mut() {
+        if !v.contains("em")
+            || !matches!(
+                name.as_str(),
+                "padding"
+                    | "padding-top"
+                    | "padding-bottom"
+                    | "padding-left"
+                    | "padding-right"
+                    | "margin"
+                    | "margin-top"
+                    | "margin-bottom"
+                    | "margin-left"
+                    | "margin-right"
+                    | "width"
+                    | "height"
+                    | "min-width"
+                    | "min-height"
+                    | "max-width"
+                    | "max-height"
+                    | "gap"
+                    | "row-gap"
+                    | "column-gap"
+                    | "top"
+                    | "left"
+                    | "right"
+                    | "bottom"
+                    | "inset"
+                    | "border-radius"
+                    | "flex-basis"
+            )
+        {
+            continue;
+        }
+        *v = v
+            .split_whitespace()
+            .map(|part| {
+                relative(part, size, root, false)
+                    .map_or_else(|| part.to_string(), |n| format!("{n}px"))
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    size
 }
 
 impl Sheet {
@@ -121,7 +237,7 @@ impl Sheet {
                 break;
             };
             if let Some(name) = pre.strip_prefix("@keyframes ") {
-                if let Some(frames) = frames(body) {
+                if let Some(frames) = frames(body, &mut self.skipped) {
                     self.keyframes.insert(name.trim().into(), frames);
                 } else {
                     self.skipped.push(pre.into());
@@ -141,14 +257,30 @@ impl Sheet {
                 }
                 continue;
             }
-            let decls = declarations(body);
+            let decls = declarations(body, &mut self.skipped);
             let Ok(parts) = Parser::new(pre).parse_comma_separated(raw) else {
+                self.skipped.push(pre.into());
                 continue;
             };
             for text in parts {
                 // Compile terminal :hover into a separate paint-only cascade.
                 let hover = text.strip_suffix(":hover");
-                let declarations = if hover.is_some() {
+                let state = ["focus", "checked", "disabled"]
+                    .into_iter()
+                    .find_map(|name| {
+                        text.strip_suffix(&format!(":{name}"))
+                            .map(|base| (base, name))
+                    });
+                let declarations = if let Some((_, state)) = state {
+                    if decls.iter().any(|(k, _, _)| k != "border-color") {
+                        self.skipped.push(text.into());
+                    }
+                    decls
+                        .iter()
+                        .filter(|(k, _, _)| k == "border-color")
+                        .map(|(k, v, p)| (format!("-sprig-{state}-{k}"), v.clone(), *p))
+                        .collect()
+                } else if hover.is_some() {
                     let paint: Vec<_> = decls
                         .iter()
                         .filter(|(key, _, _)| {
@@ -169,17 +301,19 @@ impl Sheet {
                 } else {
                     decls.clone()
                 };
-                let text = hover.unwrap_or(text);
+                let text = state.map(|(base, _)| base).or(hover).unwrap_or(text);
                 let Ok(selector) = Selector::parse(text) else {
                     self.skipped.push(text.into());
                     continue;
                 };
-                let list = SelectorList::parse(
+                let Ok(list) = SelectorList::parse(
                     &scraper::selector::Parser,
                     &mut Parser::new(text),
                     ParseRelative::No,
-                )
-                .unwrap();
+                ) else {
+                    self.skipped.push(text.into());
+                    continue;
+                };
                 self.rules.push(Rule {
                     selector,
                     weight: list.slice()[0].specificity(),
@@ -206,8 +340,18 @@ impl Sheet {
                         }
                     }
                     Matches {
+                        dimensions: ["width", "height"].map(|k| {
+                            if matches!(el.value().name(), "img" | "canvas" | "video") {
+                                el.attr(k)?.trim().parse().ok()
+                            } else {
+                                None
+                            }
+                        }),
                         indices,
-                        inline: el.attr("style").map(declarations).unwrap_or_default(),
+                        inline: el
+                            .attr("style")
+                            .map(|s| declarations(s, &mut self.skipped))
+                            .unwrap_or_default(),
                     }
                 })
             })
@@ -245,6 +389,13 @@ impl Sheet {
             }
         }
         let mut result = Style::new();
+        for (key, dim) in ["width", "height"].into_iter().zip(element.dimensions) {
+            if let Some(px) = dim
+                && !winners.keys().any(|k| k.as_str() == key)
+            {
+                result.insert(key.to_owned(), format!("{px}px"));
+            }
+        }
         for (key, value) in parent {
             if inherited(key) {
                 result.insert(key.clone(), value.clone());
@@ -368,7 +519,7 @@ fn substitute<'a>(
     Some(output)
 }
 
-fn frames(input: &str) -> Option<Vec<(f32, Style)>> {
+fn frames(input: &str, skipped: &mut Vec<String>) -> Option<Vec<(f32, Style)>> {
     let mut p = Parser::new(input);
     let mut frames = vec![];
     while !p.is_exhausted() {
@@ -376,7 +527,7 @@ fn frames(input: &str) -> Option<Vec<(f32, Style)>> {
             .parse_until_before(Delimiter::CurlyBracketBlock, raw)
             .ok()?;
         p.expect_curly_bracket_block().ok()?;
-        let style: Style = declarations(p.parse_nested_block(raw).ok()?)
+        let style: Style = declarations(p.parse_nested_block(raw).ok()?, skipped)
             .into_iter()
             .filter(|(_, _, important)| !*important)
             .map(|(k, v, _)| (k, v))

@@ -1,0 +1,27 @@
+name: Linux starters
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  starters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      GDK_BACKEND: x11
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb xauth xdotool python3-gi gir1.2-gtk-3.0
+      - run: cargo test --locked -p sprig-compiler -p sprig-scene -p sprig-cli
+      - run: cargo test --locked --lib -p sprig-native --no-default-features --features forms,layout-extras
+      - run: |
+          cargo build --locked -p sprig-cli
+          for name in counter scene input forms; do
+            target/debug/sprig new "target/linux-$name" --template "$name"
+            (
+              cd "target/linux-$name"
+              "$CARGO_TARGET_DIR/debug/sprig" check
+              "$CARGO_TARGET_DIR/debug/sprig" build
+            )
+          done
+          xvfb-run -a /usr/bin/python3 scripts/linux_smoke.py target/debug/linux-{counter,scene,input,forms}

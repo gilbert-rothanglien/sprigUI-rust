@@ -1,9 +1,17 @@
 use crate::graphics::Graphics;
 pub trait Application: 'static {
     type Page;
+    #[cfg(feature = "forms")]
+    crate::forms::hooks!();
     #[cfg(feature = "gpu3d")]
     fn presentation_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
         None
+    }
+    /// Called by the compact host after releasing a lost GPU surface.
+    /// Return true if the app discarded its device and can paint without it.
+    #[cfg(feature = "gpu3d")]
+    fn graphics_device_lost(&mut self) -> bool {
+        false
     }
     /// Keep drop registration for existing applications, including wrappers around Viewer.
     fn accepts_file_drops(&self) -> bool {
@@ -27,6 +35,21 @@ pub trait Application: 'static {
     /// Advance by wall-clock time. Request a new layout via sync only if needed.
     #[cfg(feature = "animation")]
     fn advance(&mut self, _elapsed: std::time::Duration) {}
+    fn input_pointer(&mut self, _page: &Self::Page, _x: f32, _drag: bool, _word: bool) -> bool {
+        false
+    }
+    fn input_blink(&mut self, _blur: bool) -> bool {
+        false
+    }
+    fn editor_focused(&self) -> bool {
+        false
+    }
+    fn clipboard(&mut self, _paste: Option<&str>) -> Option<String> {
+        None
+    }
+    fn input_nav(&mut self, _key: &str, _shift: bool) -> bool {
+        false
+    }
     fn character(&mut self, _c: char) -> bool {
         false
     }
@@ -82,6 +105,12 @@ pub fn run<A: Application>(
     let mut surface = None;
     let mut page: Option<A::Page> = None;
     let mut mouse = (0., 0.);
+    #[cfg(feature = "text-input")]
+    let (mut dragging, mut last, mut blink) = (
+        false,
+        None::<(std::time::Instant, f32, f32)>,
+        None::<std::time::Instant>,
+    );
     let mut failed = false;
     let mut scale = window.scale_factor();
     let mut size = window.inner_size();
@@ -95,6 +124,18 @@ pub fn run<A: Application>(
             *flow = ControlFlow::WaitUntil(time);
         } else {
             *flow = ControlFlow::Wait;
+        }
+        #[cfg(feature = "text-input")]
+        if let Some(time) = blink {
+            if time <= std::time::Instant::now() {
+                if app.input_blink(false) {
+                    window.request_redraw();
+                }
+                blink = Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
+            }
+            if deadline.is_none() {
+                *flow = ControlFlow::WaitUntil(blink.unwrap());
+            }
         }
         if let Event::UserEvent(()) = event {
             app.update();
@@ -153,6 +194,14 @@ pub fn run<A: Application>(
                 WindowEvent::CursorMoved { position, .. } => {
                     let p = position.to_logical::<f32>(scale);
                     mouse = (p.x, p.y);
+                    #[cfg(feature = "text-input")]
+                    if dragging
+                        && page
+                            .as_ref()
+                            .is_some_and(|p| app.input_pointer(p, mouse.0, true, false))
+                    {
+                        window.request_redraw();
+                    }
                     if app.slide(mouse.0) {
                         window.request_redraw();
                     }
@@ -165,6 +214,19 @@ pub fn run<A: Application>(
                     if state == ElementState::Pressed {
                         if let Some(p) = &page {
                             app.focus_at(p, mouse.0, mouse.1);
+                            #[cfg(feature = "text-input")]
+                            {
+                                let now = std::time::Instant::now();
+                                let word = last.is_some_and(|(time, x, y)| {
+                                    time.elapsed().as_millis() < 500
+                                        && (mouse.0 - x).abs() < 5.
+                                        && (mouse.1 - y).abs() < 5.
+                                });
+                                last = (!word).then_some((now, mouse.0, mouse.1));
+                                dragging = app.input_pointer(p, mouse.0, false, word);
+                                blink =
+                                    dragging.then_some(now + std::time::Duration::from_millis(500));
+                            }
                             app.click(p, mouse.0, mouse.1);
                             if app.relayout_on_click() {
                                 page = None;
@@ -172,10 +234,25 @@ pub fn run<A: Application>(
                             window.request_redraw();
                         }
                     } else {
+                        #[cfg(feature = "text-input")]
+                        {
+                            dragging = false;
+                        }
                         app.release();
                     }
                 }
-                WindowEvent::Focused(false) => app.release(),
+                WindowEvent::Focused(false) => {
+                    #[cfg(feature = "text-input")]
+                    {
+                        dragging = false;
+                        blink = None;
+                        last = None;
+                        if app.input_blink(true) {
+                            window.request_redraw();
+                        }
+                    }
+                    app.release()
+                }
                 WindowEvent::MouseWheel { delta, .. } => {
                     if let Some(p) = &page {
                         let dy = match delta {

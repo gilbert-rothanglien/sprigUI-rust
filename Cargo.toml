@@ -1,5 +1,5 @@
 [workspace]
-members = ["native", "native/compiler"]
+members = ["native", "native/compiler", "cli", "scene"]
 default-members = ["native"]
 exclude = ["example/image-converter", "example/kinetic", "example/motion-studio"]
 resolver = "3"

@@ -19,7 +19,7 @@ sprig-compiler = { path = "../../native/compiler" }
 [profile.release]
 opt-level = 3
 strip = true
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 
 # Keep the CPU rasterizer optimized for speed.

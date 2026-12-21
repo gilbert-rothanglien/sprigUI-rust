@@ -10,7 +10,10 @@ fn main() {
     println!("cargo:rerun-if-changed=bundle.rs");
     let (html, parts) = bundle::expand(&read("index.html"), read);
     let css = read("style.css").replace("/* sprig:styles */", &parts);
-    let image = sprig_compiler::compile(&html.replace("{{css}}", &css));
+    let image = sprig_compiler::try_compile(&html.replace("{{css}}", &css)).unwrap_or_else(|e| {
+        println!("cargo:error={e}");
+        std::process::exit(1)
+    });
     if !image.skipped.is_empty() {
         println!(
             "cargo:warning=Native snapshot skips unsupported CSS: {:?}",
@@ -39,10 +42,19 @@ fn main() {
     let path = env::var_os("SPRIG_HTML")
         .map(PathBuf::from)
         .unwrap_or_else(|| "pages/index.html".into());
-    let (page, inputs) =
-        sprig_compiler::compile_file(&path).expect("failed to compile viewer page");
+    let (page, inputs) = sprig_compiler::compile_file(&path).unwrap_or_else(|e| {
+        println!("cargo:error={} {e}", path.display());
+        std::process::exit(1)
+    });
     for file in inputs {
         println!("cargo:rerun-if-changed={}", file.display());
+    }
+    println!("cargo:rerun-if-env-changed=SPRIG_STRICT");
+    if env::var("SPRIG_STRICT").as_deref() == Ok("1")
+        && let Err(e) = page.validate_strict()
+    {
+        println!("cargo:error={} {e}", path.display());
+        std::process::exit(1);
     }
     if !page.skipped.is_empty() {
         println!("cargo:warning=Skipped viewer CSS: {:?}", page.skipped);

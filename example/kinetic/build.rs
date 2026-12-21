@@ -1,21 +1,17 @@
 use std::{env, fs, path::PathBuf};
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "gpu")]
     shaders();
-    let (page, files) = sprig_compiler::compile_file("ui/index.html".as_ref()).unwrap();
+    let (page, files) = sprig_compiler::compile_file("ui/index.html".as_ref())?;
     for f in files {
         println!("cargo:rerun-if-changed={}", f.display());
     }
-    assert!(
-        page.skipped.is_empty(),
-        "Unsupported selectors {:?}",
-        page.skipped
-    );
+    page.validate_strict()?;
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("kinetic.rs"),
-        page.reactive_rust().unwrap(),
-    )
-    .unwrap();
+        page.reactive_rust()?,
+    )?;
+    Ok(())
 }
 
 #[cfg(feature = "gpu")]

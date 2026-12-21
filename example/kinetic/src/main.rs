@@ -18,6 +18,8 @@ struct Kinetic {
     #[cfg(feature = "gpu")]
     request_gpu: bool,
     #[cfg(feature = "gpu")]
+    retried: bool,
+    #[cfg(feature = "gpu")]
     report: Cell<Option<Instant>>,
     #[cfg(feature = "gpu")]
     next_frame: Cell<Option<(Instant, u8, u128)>>,
@@ -46,6 +48,8 @@ impl Kinetic {
         let mut app = Self {
             #[cfg(feature = "gpu")]
             pending: None,
+            #[cfg(feature = "gpu")]
+            retried: false,
             #[cfg(feature = "gpu")]
             request_gpu: request_gpu && std::env::var_os("KINETIC_D3D11").is_none(),
             #[cfg(feature = "gpu")]
@@ -172,6 +176,15 @@ impl Application for Kinetic {
     #[cfg(feature = "gpu")]
     fn presentation_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
         self.mesh.borrow().pass.as_ref().map(|p| p.device().clone())
+    }
+    #[cfg(feature = "gpu")]
+    fn graphics_device_lost(&mut self) -> bool {
+        // Discard the cached frame even when the clock is paused. Keep the
+        // selected model, camera and controls while software covers the gap.
+        self.mesh.get_mut().discard_device();
+        self.backend_label();
+        self.request_gpu = !std::mem::replace(&mut self.retried, true);
+        true
     }
     sprig_model!();
     fn click(&mut self, page: &Page, x: f32, y: f32) {
@@ -413,7 +426,10 @@ mod tests {
             assert!(app.mesh.borrow().hardware(), "unexpected GPU fallback");
         }
         times.sort_unstable();
-        println!("frame_us median={} p95={}", times[60], times[114]);
+        println!(
+            "frame_us median={} p95={} p99={}",
+            times[60], times[114], times[119]
+        );
     }
 }
 
@@ -611,4 +627,37 @@ fn test_target(
         device.CreateTexture2D(&desc, None, Some(&mut target))?;
     }
     Ok((desc, target.unwrap()))
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn recover_device_preserves_scene() {
+    let mut app = Kinetic::new();
+    app.form(2);
+    app.running = false;
+    let mesh = app.mesh.get_mut();
+    mesh.enable_gpu().unwrap();
+    mesh.presentation(true);
+    mesh.render(320, 240, 0., 0., 0, false);
+    assert!(mesh.hardware());
+    assert!(app.graphics_device_lost());
+    assert!(app.request_gpu);
+    let mesh = app.mesh.get_mut();
+    mesh.presentation(false);
+    mesh.render(320, 240, 0., 0., 0, false);
+    let mut reference = Scene::new();
+    reference.change(2);
+    reference.render(320, 240, 0., 0., 0, false);
+    assert_eq!(mesh.pixels, reference.pixels);
+    let start = Instant::now();
+    while app.request_gpu || app.pending.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        app.advance(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.mesh.borrow().hardware());
+    assert!(!app.running);
+    assert!(app.graphics_device_lost());
+    assert!(!app.request_gpu && !app.mesh.borrow().hardware());
 }

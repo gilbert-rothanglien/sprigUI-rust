@@ -1,18 +1,19 @@
 # Supply release binaries and their matching test harnesses under target/perf.
-param([string[]]$Stages=@('previous','lean'),[int]$Pairs=5,[switch]$Desktop,[switch]$GpuOnly,[switch]$GpuMemory,[switch]$Studio)
+param([string[]]$Stages=@('previous','lean'),[int]$Pairs=5,[switch]$Desktop,[switch]$GpuOnly,[switch]$GpuMemory,[switch]$Studio,[switch]$SoftwareOnly)
 $ErrorActionPreference='Stop'
 if ($Pairs -lt 3 -or $Pairs%2 -eq 0) {throw 'Expected an odd number of measured rounds >= 3'}
 $root=if($Studio){(Resolve-Path (Join-Path $PSScriptRoot '../motion-studio')).Path}else{$PSScriptRoot}
 $dir=Join-Path $root 'target/perf'
+if($SoftwareOnly -and ($GpuOnly -or $GpuMemory)){throw 'Conflicting benchmark modes'}
 if($Studio -and ($GpuOnly -or $GpuMemory)){throw 'Direct3D benchmark modes apply only to Kinetic'}
-$pattern=if($Studio){'tiles \+ card median=(\d+)us p95=(\d+)us'}else{'frame_us median=(\d+) p95=(\d+)'}
+$pattern=if($Studio){'tiles \+ card median=(\d+)us p95=(\d+)us(?: p99=(\d+)us)?'}else{'frame_us median=(\d+) p95=(\d+)(?: p99=(\d+))?'}
 if($GpuMemory -and !$Desktop){throw '-GpuMemory requires -Desktop'}
 $modes=@(foreach($stage in $Stages){
     if ($stage -notmatch '^\w+$'){throw 'Use simple stage names'}
     if(!$GpuOnly){$stage}
-    if($Studio){continue}
+    if($Studio -or $SoftwareOnly){continue}
     if ($stage -ne 'base' -and $stage -ne 'cpu'){"$stage-d3d"}
-    if(!$Desktop -and $stage -in 'lean','resident','input','buffers','trim','control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next'){"$stage-native"}
+    if(!$Desktop -and $stage -in 'lean','resident','input','buffers','trim','control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next','baseline','limits','checked','candidate','runtime','lifecycle','recover','wrappers','runtimebase','finalrt','sdk','dxbase','dxdev','dxparts','dxstate','editbase','editing','styles','formbase','clips','forms'){"$stage-native"}
 })
 if($GpuMemory){$category=[Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory');$null=$category.ReadCategory()}
 $rows=foreach ($round in 0..$Pairs){
@@ -71,14 +72,14 @@ $rows=foreach ($round in 0..$Pairs){
             }
             if(!$proc.WaitForExit(15000) -or $proc.ExitCode -or $err.Result -match 'using CPU'){throw "Failed $mode $($err.Result)"}
             if ($Desktop){
-                if($gpu -and $stage -in 'swap','paced','lean','resident','input','buffers','trim','control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next' -and ($err.Result -notmatch 'Native presentation: true' -or $err.Result -match 'Direct2D:')){throw "Presentation failed $mode $($err.Result)"}
+                if($gpu -and $stage -in 'swap','paced','lean','resident','input','buffers','trim','control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next','baseline','limits','checked','candidate','runtime','lifecycle','recover','wrappers','runtimebase','finalrt','sdk','dxbase','dxdev','dxparts','dxstate','editbase','editing','styles','formbase','clips','forms' -and ($err.Result -notmatch 'Native presentation: true' -or $err.Result -match 'Direct2D:')){throw "Presentation failed $mode $($err.Result)"}
                 $gap=0
-                if($asyncGpu -and $stage -in 'control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next'){
+                if($asyncGpu -and $stage -in 'control','light','standard','deferred','css','engine','studio','labels','before','core','after','prior','next','baseline','limits','checked','candidate','runtime','lifecycle','recover','wrappers','runtimebase','finalrt','sdk','dxbase','dxdev','dxparts','dxstate','editbase','editing','styles','formbase','clips','forms'){
                     if($err.Result -match 'Working set request failed' -or $err.Result -notmatch 'Second GPU frame gap us: (\d+)'){throw $err.Result}
                     $gap=[int]$Matches[1]/1000
                 }
                 $worst=0
-                if($asyncGpu -and $stage -in 'standard','deferred','css','engine','studio','labels','before','core','after','prior','next'){
+                if($asyncGpu -and $stage -in 'standard','deferred','css','engine','studio','labels','before','core','after','prior','next','baseline','limits','checked','candidate','runtime','lifecycle','recover','wrappers','runtimebase','finalrt','sdk','dxbase','dxdev','dxparts','dxstate','editbase','editing','styles','formbase','clips','forms'){
                     if($err.Result -notmatch 'Worst GPU frame gap us: (\d+)'){throw $err.Result}
                     $worst=[int]$Matches[1]/1000
                 }
@@ -93,7 +94,7 @@ $rows=foreach ($round in 0..$Pairs){
             }else{
                 if($resident -and $err.Result -notmatch 'resident=true'){throw "No resident pass"}
                 if ($output -notmatch $pattern){throw "Missing timings $mode"}
-                [pscustomobject]@{Mode=$mode;Round=$round;Bytes=$exe.Length;MedianUs=[int]$Matches[1];P95Us=[int]$Matches[2]}
+                [pscustomobject]@{Mode=$mode;Round=$round;Bytes=$exe.Length;MedianUs=[int]$Matches[1];P95Us=[int]$Matches[2];P99Us=$(if($Matches[3]){[int]$Matches[3]}else{$null})}
             }
         }finally{$proc.Dispose()}
     }

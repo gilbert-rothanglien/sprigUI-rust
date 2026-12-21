@@ -437,8 +437,8 @@ mod tests {
         }
         times.sort_unstable();
         println!(
-            "288 tiles + card median={}us p95={}us",
-            times[60], times[114]
+            "288 tiles + card median={}us p95={}us p99={}us",
+            times[60], times[114], times[119]
         );
         let mut bytes = vec![0; 1040 * 700 * 4];
         unsafe {

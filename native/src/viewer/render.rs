@@ -146,6 +146,21 @@ struct Runs<'a> {
 impl<'a> Runs<'a> {
     fn push(&mut self, n: Element<'a>, text: &str) {
         let start = self.text.len();
+        #[cfg(feature = "text-input")]
+        if n.tag() == "input" {
+            self.text.extend(text.encode_utf16());
+            if text.is_empty() {
+                self.text.push(0x200b);
+            }
+            self.spans.push((
+                n,
+                DWRITE_TEXT_RANGE {
+                    startPosition: start as u32,
+                    length: (self.text.len() - start) as u32,
+                },
+            ));
+            return;
+        }
         for c in text.chars() {
             if c.is_ascii_whitespace() {
                 self.space = true;
@@ -191,6 +206,10 @@ impl<'a> Runs<'a> {
     fn make(self, g: &Graphics, parent: Element) -> Result<IDWriteTextLayout> {
         let layout = g.paragraph(&self.text)?;
         unsafe {
+            #[cfg(feature = "text-input")]
+            if parent.tag() == "input" {
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            }
             layout.SetTextAlignment(match parent.css("text-align") {
                 "center" => DWRITE_TEXT_ALIGNMENT_CENTER,
                 "right" | "end" => DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -277,10 +296,18 @@ pub(super) struct Cache {
 }
 #[derive(Default, Clone, PartialEq)]
 struct Paint {
+    #[cfg(feature = "forms")]
+    dom: usize,
+    #[cfg(feature = "forms")]
+    native: bool,
+    #[cfg(feature = "forms")]
+    overflow: crate::forms::Overflow,
     #[cfg(feature = "motion-core")]
     node: Option<std::num::NonZeroU16>,
     #[cfg(feature = "reactive")]
     input: u16,
+    #[cfg(feature = "text-input")]
+    editor: u16,
     #[cfg(feature = "reactive")]
     action: (u16, Option<usize>),
     #[cfg(feature = "reactive")]
@@ -296,6 +323,8 @@ struct Paint {
     id: Option<String>,
 }
 struct Draw {
+    #[cfg(feature = "forms")]
+    pane: Option<usize>,
     bounds: Box2,
     #[cfg(feature = "transforms")]
     parent: Option<usize>,
@@ -314,6 +343,8 @@ struct Frame {
     selected: Option<String>,
 }
 pub struct Page {
+    #[cfg(feature = "forms")]
+    pub flow: crate::forms::Flow,
     #[cfg(feature = "reactive")]
     width: u32,
     #[cfg(feature = "reactive")]
@@ -364,12 +395,20 @@ fn build(
     let mut repeats = Vec::new();
     let mut children = Vec::new();
     let mut runs = Runs::default();
+    #[cfg(feature = "forms")]
+    let native = view.state.record(n)[4] & 8 != 0;
+    #[cfg(not(feature = "forms"))]
+    let native = false;
+    if native && n.css("height").is_empty() {
+        s.size.height = length(if n.tag() == "textarea" { 112. } else { 40. });
+    }
     if n.tag() == "img"
         && let Some(alt) = n.attr("alt")
     {
         runs.push(n, alt);
     }
-    if n.tag() == "input"
+    if !native
+        && n.tag() == "input"
         && view.value(n).is_none()
         && n.attr("type") != Some("password")
         && let Some(label) = n.attr("value").or_else(|| n.attr("placeholder"))
@@ -383,7 +422,9 @@ fn build(
             "HTML nesting too deep",
         ));
     }
-    if let Some(value) = view.value(n) {
+    if native {
+        // Child widgets own their text, selection and option rows.
+    } else if let Some(value) = view.value(n) {
         let value = if n.tag() == "input" && value.is_empty() {
             n.attr("placeholder").unwrap_or("")
         } else {
@@ -410,6 +451,13 @@ fn build(
     }
     if !runs.text.is_empty() {
         let leaf = text_leaf(tree, g, n, runs)?;
+        #[cfg(feature = "text-input")]
+        if view.state.record(n)[4] & 4 != 0 {
+            tree.get_node_context_mut(leaf).unwrap().editor = view.state.record(n)[0];
+            let mut style = tree.style(leaf).unwrap().clone();
+            style.size.width = percent(1.);
+            tree.set_style(leaf, style).unwrap();
+        }
         #[cfg(feature = "reactive")]
         {
             let slot = view.state.record(n)[0];
@@ -440,6 +488,12 @@ fn build(
     #[cfg(feature = "reactive")]
     let selected = selected && !view.state.active();
     let paint = Paint {
+        #[cfg(feature = "forms")]
+        dom: n.index,
+        #[cfg(feature = "forms")]
+        native,
+        #[cfg(feature = "forms")]
+        overflow: crate::forms::Overflow::parse(n.css("overflow-y"), n.css("overflow")),
         #[cfg(feature = "motion-core")]
         node: if id.is_some() || n.attr("class").is_some() {
             std::num::NonZeroU16::new(n.index as u16)
@@ -484,6 +538,8 @@ fn build(
         bottom: edge("border-bottom"),
         radius: number(n.css("border-radius")).max(0.),
         text: None,
+        #[cfg(feature = "text-input")]
+        editor: 0,
     };
     let key = tree.new_with_children(s, &children).unwrap();
     tree.set_node_context(key, Some(paint)).unwrap();
@@ -501,12 +557,17 @@ fn build(
     Ok(key)
 }
 
+#[cfg(feature = "forms")]
+fn view_control(p: &Paint) -> bool {
+    p.dom != 0 && p.overflow != crate::forms::Overflow::Visible
+}
 fn flatten(
     tree: &mut TaffyTree<Paint>,
     key: NodeId,
     x: f32,
     y: f32,
     #[cfg(feature = "transforms")] parent: Option<usize>,
+    #[cfg(feature = "forms")] pane: Option<usize>,
     page: &mut Page,
 ) -> Result<()> {
     let l = tree.layout(key).unwrap();
@@ -516,7 +577,11 @@ fn flatten(
         l.size.width,
         l.size.height,
     );
-    page.height = page.height.max(b.y + b.h);
+    #[cfg(not(feature = "forms"))]
+    let pane = Option::<usize>::None;
+    if pane.is_none() {
+        page.height = page.height.max(b.y + b.h);
+    }
     #[cfg(feature = "reactive")]
     let paint = tree.get_node_context(key).cloned().unwrap_or_default();
     #[cfg(not(feature = "reactive"))]
@@ -524,6 +589,17 @@ fn flatten(
         .get_node_context_mut(key)
         .map(std::mem::take)
         .unwrap_or_default();
+    #[cfg(feature = "forms")]
+    let inside = page.flow.add(
+        crate::forms::Target {
+            node: paint.dom,
+            row: paint.action.1.unwrap_or(0),
+            parent: pane,
+            rect: [b.x, b.y, b.w, b.h],
+        },
+        paint.overflow,
+        paint.input != 0 || paint.action.0 != 0 || paint.native,
+    );
     if let Some(t) = &paint.text {
         unsafe {
             t.SetMaxWidth(b.w.max(1.))?;
@@ -539,6 +615,8 @@ fn flatten(
     let start = page.draw.len();
     #[cfg(feature = "motion-core")]
     let clickable = clickable || paint.node.is_some();
+    #[cfg(feature = "forms")]
+    let clickable = clickable || view_control(&paint);
     if clickable
         || paint.id.is_some()
         || paint.text.is_some()
@@ -551,6 +629,8 @@ fn flatten(
         #[cfg(not(feature = "reactive"))]
         let draws = &mut page.draw;
         draws.push(Draw {
+            #[cfg(feature = "forms")]
+            pane,
             bounds: b,
             paint,
             #[cfg(feature = "transforms")]
@@ -577,6 +657,8 @@ fn flatten(
             b.y,
             #[cfg(feature = "transforms")]
             parent,
+            #[cfg(feature = "forms")]
+            inside,
             page,
         )?;
     }
@@ -724,6 +806,8 @@ impl Application for Viewer {
         let html = self.doc.root(w);
         let body = html.children().find(|n| n.tag() == "body").unwrap_or(html);
         let mut page = Page {
+            #[cfg(feature = "forms")]
+            flow: crate::forms::Flow::new(self.state.scroll_memory.clone()),
             height: h,
             bg: background(html)
                 .or_else(|| background(body))
@@ -832,8 +916,12 @@ impl Application for Viewer {
             0.,
             #[cfg(feature = "transforms")]
             None,
+            #[cfg(feature = "forms")]
+            None,
             &mut page,
         )?;
+        #[cfg(feature = "forms")]
+        page.flow.finish();
         #[cfg(feature = "transforms")]
         self.position(&page);
         #[cfg(feature = "reactive")]
@@ -971,6 +1059,10 @@ impl Viewer {
             for &(_, index, key) in leaves.iter().filter(|item| item.0 == slot) {
                 let n = html.at(index);
                 let mut runs = Runs::default();
+                #[cfg(feature = "text-input")]
+                if n.tag() == "input" && self.value(n).unwrap_or("").is_empty() {
+                    return Ok(false);
+                }
                 runs.push(n, self.value(n).unwrap_or(""));
                 if runs.text.is_empty() {
                     return Ok(false);
@@ -987,11 +1079,17 @@ impl Viewer {
     }
     #[cfg(feature = "reactive")]
     pub fn focus_at(&mut self, page: &Page, x: f32, y: f32) {
+        #[cfg(feature = "text-input")]
+        let old = self.state.focus;
         self.state.focus = page
             .draw
             .iter()
             .rev()
             .find(|d| {
+                #[cfg(feature = "forms")]
+                if d.pane.is_some() {
+                    return d.paint.input != 0 && d.inside(page, x, y + self.scroll);
+                }
                 #[cfg(feature = "transforms")]
                 return d.paint.input != 0 && d.contains(x, y + self.scroll);
                 #[cfg(not(feature = "transforms"))]
@@ -1000,6 +1098,16 @@ impl Viewer {
                 }
             })
             .map_or(0, |d| d.paint.input);
+        #[cfg(feature = "text-input")]
+        {
+            if self.state.focus == old {
+                return;
+            }
+            let mut e = crate::edit::Edit::default();
+            let value = self.state.input_value(self.state.focus);
+            e.place(value, value.len(), false, false);
+            self.state.editor.set(e);
+        }
     }
     #[cfg(feature = "reactive")]
     pub fn focused(&self) -> u16 {
@@ -1009,6 +1117,21 @@ impl Viewer {
     pub fn event(&self, page: &Page, x: f32, y: f32) -> Option<super::Click> {
         page.draw.iter().rev().find_map(|draw| {
             let (handler, row) = draw.paint.action;
+            #[cfg(feature = "forms")]
+            if draw.pane.is_some() {
+                if handler == 0 || !draw.inside(page, x, y + self.scroll) {
+                    return None;
+                }
+                let mut bounds = draw.placed(page);
+                bounds.y -= self.scroll;
+                return Some(super::Click {
+                    handler,
+                    row,
+                    x,
+                    y,
+                    bounds,
+                });
+            }
             #[cfg(feature = "transforms")]
             if handler == 0 || !draw.contains(x, y + self.scroll) {
                 return None;
@@ -1027,6 +1150,10 @@ impl Viewer {
             })
         })
     }
+    #[cfg(feature = "forms")]
+    pub fn document_scroll(&self, page: &Page) -> (f32, f32) {
+        (self.scroll, page.height)
+    }
     pub fn bounds(&self, page: &Page, id: &str) -> Option<Box2> {
         page.draw
             .iter()
@@ -1036,6 +1163,10 @@ impl Viewer {
                 let mut b = d.visual().unwrap_or_default();
                 #[cfg(not(feature = "transforms"))]
                 let mut b = d.bounds;
+                #[cfg(feature = "forms")]
+                if d.pane.is_some() {
+                    b = d.placed(page);
+                }
                 b.y -= self.scroll;
                 b
             })
@@ -1168,6 +1299,11 @@ impl Viewer {
         h: f32,
         mut damage: Option<Box2>,
     ) -> Option<Box2> {
+        #[cfg(feature = "forms")]
+        if page.flow.nested() {
+            self.draw(g, page, h);
+            return None;
+        }
         if !g.retained || !self.state.active() {
             self.draw(g, page, h);
             return None;
@@ -1175,6 +1311,14 @@ impl Viewer {
         #[cfg(feature = "animation")]
         if let Some(b) = self.prepare_motion(page) {
             damage = Some(damage.map_or(b, |d| d.union(b)));
+        }
+        #[cfg(feature = "text-input")]
+        if self.state.focus != 0
+            && let Some(d) = page.draw.iter().find(|d| d.paint.input == self.state.focus)
+        {
+            let mut b = d.bounds;
+            b.y -= self.scroll;
+            damage = Some(damage.map_or(b, |prev| prev.union(b)));
         }
         let key = (
             g.generation,
@@ -1325,6 +1469,17 @@ impl Viewer {
         }
         for draw in page.draw.iter() {
             let mut b = draw.bounds;
+            #[cfg(feature = "forms")]
+            if draw.pane.is_some() {
+                let (_, c) = page.flow.geometry(draw.pane, [0.; 4], self.scroll);
+                b = draw.placed(page);
+                b.y -= self.scroll;
+                let clip = Box2::new(c[0], c[1], c[2], c[3]);
+                if clip.intersects(b) {
+                    g.input_clip(clip, || self.paint_one(g, b, &draw.paint));
+                }
+                continue;
+            }
             b.y -= self.scroll;
             if b.y > h || b.y + b.h < 0. {
                 continue;
@@ -1338,6 +1493,11 @@ impl Viewer {
     }
     fn paint_one(&self, g: &Graphics, b: Box2, p: &Paint) {
         if let Some(text) = &p.text {
+            #[cfg(feature = "text-input")]
+            if p.editor != 0 {
+                self.draw_editor(g, b, text, p.editor);
+                return;
+            }
             g.draw_paragraph(b.x, b.y, text);
             return;
         }
@@ -1375,5 +1535,142 @@ impl Viewer {
         if let Some((size, c)) = p.bottom {
             g.rect(Box2::new(b.x, b.y + b.h - size, b.w, size), 0., c, None);
         }
+    }
+}
+
+#[cfg(feature = "text-input")]
+impl Viewer {
+    pub fn edit_character(&mut self, text: &mut String, c: char) -> bool {
+        self.state.editor.get_mut().insert(text, c)
+    }
+    pub fn input_nav(&mut self, key: &str, shift: bool) -> bool {
+        if self.state.focus == 0 {
+            return false;
+        }
+        let mut edit = self.state.editor.get();
+        let changed = edit.navigate(self.state.input_value(self.state.focus), key, shift);
+        self.state.editor.set(edit);
+        changed
+    }
+    pub fn input_blink(&mut self, blur: bool) -> bool {
+        if self.state.focus == 0 {
+            return false;
+        }
+        if blur {
+            self.state.focus = 0;
+            return true;
+        }
+        let e = self.state.editor.get_mut();
+        if e.anchor != e.head {
+            return false;
+        }
+        e.visible = !e.visible;
+        true
+    }
+    pub fn input_pointer(&mut self, page: &Page, x: f32, drag: bool, word: bool) -> bool {
+        let id = self.state.focus;
+        if id == 0 {
+            return false;
+        }
+        let Some(d) = page.draw.iter().find(|d| d.paint.editor == id) else {
+            return false;
+        };
+        let Some(layout) = &d.paint.text else {
+            return false;
+        };
+        let mut e = self.state.editor.get();
+        let value = self.state.input_value(id);
+        let mut hit = DWRITE_HIT_TEST_METRICS::default();
+        let mut trailing = Default::default();
+        let mut inside = Default::default();
+        if unsafe {
+            layout.HitTestPoint(
+                x - d.bounds.x + e.offset,
+                1.,
+                &mut trailing,
+                &mut inside,
+                &mut hit,
+            )
+        }
+        .is_err()
+        {
+            return false;
+        }
+        let mut units = hit.textPosition
+            + if trailing.as_bool() && !word {
+                hit.length
+            } else {
+                0
+            };
+        let pos = value
+            .char_indices()
+            .find(|(_, c)| {
+                let len = c.len_utf16() as u32;
+                if units < len {
+                    return true;
+                }
+                units -= len;
+                false
+            })
+            .map_or(value.len(), |(i, _)| i);
+        e.place(value, pos, drag, word);
+        self.state.editor.set(e);
+        true
+    }
+    fn draw_editor(&self, g: &Graphics, b: Box2, layout: &IDWriteTextLayout, id: u16) {
+        g.input_clip(b, || {
+            if id != self.state.focus {
+                g.draw_paragraph(b.x, b.y, layout);
+                return;
+            }
+            let mut e = self.state.editor.get();
+            let value = self.state.input_value(id);
+            e.clamp(value);
+            let x_at = |pos: usize| {
+                let mut x = 0.;
+                let mut y = 0.;
+                let mut m = DWRITE_HIT_TEST_METRICS::default();
+                let units = value[..pos].encode_utf16().count() as u32;
+                unsafe {
+                    let _ = layout.HitTestTextPosition(units, false, &mut x, &mut y, &mut m);
+                }
+                x
+            };
+            let x = x_at(e.head);
+            e.reveal(x, b.w);
+            self.state.editor.set(e);
+            let left = b.x - e.offset;
+            if e.head != e.anchor {
+                let a = x_at(e.anchor);
+                g.rect(
+                    Box2::new(left + x.min(a), b.y, (x - a).abs(), b.h),
+                    0.,
+                    0x86bdf6,
+                    None,
+                );
+            }
+            g.draw_paragraph(left, b.y, layout);
+            if e.head == e.anchor && e.visible {
+                g.rect(
+                    Box2::new((left + x).round(), b.y, 1.5, b.h),
+                    0.,
+                    0x168bd6,
+                    None,
+                );
+            }
+        });
+    }
+}
+
+#[cfg(feature = "forms")]
+impl Draw {
+    fn placed(&self, page: &Page) -> Box2 {
+        let b = self.bounds;
+        let (v, _) = page.flow.geometry(self.pane, [b.x, b.y, b.w, b.h], 0.);
+        Box2::new(v[0], v[1], v[2], v[3])
+    }
+    fn inside(&self, page: &Page, x: f32, y: f32) -> bool {
+        let (_, c) = page.flow.geometry(self.pane, [0.; 4], 0.);
+        crate::forms::contains(c, x, y) && self.placed(page).contains((x, y))
     }
 }

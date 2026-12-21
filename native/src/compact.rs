@@ -24,7 +24,13 @@ use windows_sys::{
     core::w,
 };
 
+#[cfg(feature = "forms")]
+#[path = "win_forms.rs"]
+mod widgets;
+
 struct Window<A: Application> {
+    #[cfg(feature = "forms")]
+    fields: widgets::Widgets,
     viewer: A,
     surrogate: Option<u16>,
     graphics: Option<Graphics>,
@@ -157,6 +163,45 @@ fn with_window<A: Application>(f: impl FnOnce(&mut Window<A>)) {
 }
 
 impl<A: Application> Window<A> {
+    /// Retry a transient surface loss first. Unrecognized errors and a
+    /// repeated target loss get one fallback attempt before terminating.
+    #[cold]
+    fn recover(&mut self, code: windows::core::HRESULT) -> bool {
+        self.page = None;
+        self.graphics = None;
+        self.bitmap = None;
+        #[cfg(feature = "gpu3d")]
+        {
+            use windows::Win32::Graphics::Dxgi::*;
+            self.reclaim_pending = false;
+            if matches!(
+                code,
+                DXGI_ERROR_DEVICE_REMOVED
+                    | DXGI_ERROR_DEVICE_RESET
+                    | DXGI_ERROR_DEVICE_HUNG
+                    | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+            ) && self.viewer.graphics_device_lost()
+                && !self.failed
+            {
+                self.failed = true;
+                return true;
+            }
+        }
+        if code == windows::Win32::Foundation::D2DERR_RECREATE_TARGET && !self.failed {
+            self.failed = true;
+            return true;
+        }
+        if self.failed && self.use_hwnd {
+            return false;
+        }
+        self.failed = true;
+        #[cfg(feature = "gpu3d")]
+        {
+            self.disable_swap = true;
+        }
+        self.use_hwnd = true;
+        true
+    }
     fn paint(
         &mut self,
         hwnd: HWND,
@@ -214,6 +259,21 @@ impl<A: Application> Window<A> {
             self.viewer.scroll_by(&page, h, 0.);
             self.page = Some(page);
             self.size = size;
+        }
+        #[cfg(feature = "forms")]
+        {
+            let (offset, total) = self.viewer.document_scroll(self.page.as_ref().unwrap());
+            let info = SCROLLINFO {
+                cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_PAGE | SIF_POS | SIF_RANGE,
+                nMax: (total.ceil() as i32 - 1).max(0),
+                nPage: h.ceil() as u32,
+                nPos: offset.round() as i32,
+                ..Default::default()
+            };
+            unsafe {
+                windows_sys::Win32::UI::Controls::SetScrollInfo(hwnd, SB_VERT, &info, 1);
+            }
         }
         self.viewer.paint(g, self.page.as_ref().unwrap(), h)?;
         #[cfg(feature = "gpu3d")]
@@ -287,6 +347,15 @@ impl<A: Application> Window<A> {
                 }
             }
         }
+        #[cfg(feature = "forms")]
+        self.fields.draw(
+            hwnd,
+            hdc,
+            &self.viewer,
+            self.page.as_ref().unwrap(),
+            scale,
+            width,
+        )?;
         Ok(())
     }
 }
@@ -314,7 +383,56 @@ unsafe extern "system" fn procedure<A: Application>(
     lp: LPARAM,
 ) -> LRESULT {
     unsafe {
+        #[cfg(feature = "text-input")]
+        let double = msg == WM_LBUTTONDBLCLK;
+        #[cfg(feature = "text-input")]
+        let msg = if double { WM_LBUTTONDOWN } else { msg };
         match msg {
+            #[cfg(feature = "forms")]
+            WM_VSCROLL if lp == 0 => {
+                with_window::<A>(|s| {
+                    if let Some(page) = &s.page {
+                        let height = s.size.1 as f32 * 96. / s.size.2.max(1) as f32;
+                        let (pos, total) = s.viewer.document_scroll(page);
+                        let dy = match wp as i32 & 0xffff {
+                            SB_LINEUP => 36.,
+                            SB_LINEDOWN => -36.,
+                            SB_PAGEUP => height * 0.9,
+                            SB_PAGEDOWN => -height * 0.9,
+                            SB_TOP => pos,
+                            SB_BOTTOM => -total,
+                            SB_THUMBTRACK | SB_THUMBPOSITION => {
+                                let mut info = SCROLLINFO {
+                                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                                    fMask: SIF_TRACKPOS,
+                                    ..Default::default()
+                                };
+                                GetScrollInfo(hwnd, SB_VERT, &mut info);
+                                pos - info.nTrackPos as f32
+                            }
+                            _ => return,
+                        };
+                        s.viewer.scroll_by(page, height, dy);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+            }
+            #[cfg(feature = "forms")]
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX => {
+                let mut brush = None;
+                with_window::<A>(|s| brush = s.fields.colors(lp as HWND, wp as _));
+                return brush.unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp));
+            }
+            #[cfg(feature = "forms")]
+            WM_COMMAND if lp != 0 => {
+                with_window::<A>(|s| {
+                    if let Some(p) = s.page.as_ref() {
+                        s.fields
+                            .command(&mut s.viewer, p, lp as HWND, (wp >> 16) as u16);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+            }
             WM_GETMINMAXINFO => {
                 let (x, y) = outer_size(360, 440, GetDpiForWindow(hwnd));
                 let info = &mut *(lp as *mut MINMAXINFO);
@@ -352,6 +470,57 @@ unsafe extern "system" fn procedure<A: Application>(
                 with_window::<A>(|s| s.viewer.release());
                 InvalidateRect(hwnd, null(), 0);
             }
+            #[cfg(feature = "text-input")]
+            WM_TIMER if wp == 3 => {
+                with_window::<A>(|s| {
+                    if s.viewer.input_blink(false) {
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+            }
+            #[cfg(feature = "text-input")]
+            WM_KEYDOWN => {
+                let mut used = false;
+                with_window::<A>(|s| {
+                    used = match wp as u16 {
+                        VK_DELETE => s.viewer.character('\x7f'),
+                        VK_LEFT | VK_RIGHT | VK_HOME | VK_END => s.viewer.input_nav(
+                            match wp as u16 {
+                                VK_LEFT => "Left",
+                                VK_RIGHT => "Right",
+                                VK_HOME => "Home",
+                                _ => "End",
+                            },
+                            GetKeyState(VK_SHIFT as i32) < 0,
+                        ),
+                        _ => false,
+                    };
+                });
+                if used {
+                    InvalidateRect(hwnd, null(), 0);
+                } else {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+            }
+            #[cfg(feature = "text-input")]
+            WM_CHAR if matches!(wp, 3 | 22 | 24) => {
+                with_window::<A>(|s| {
+                    if wp == 22 {
+                        if s.viewer.editor_focused()
+                            && let Some(text) = clipboard::read(hwnd)
+                            && s.viewer.clipboard(Some(&text)).is_some()
+                        {
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                    } else if let Some(text) = s.viewer.clipboard(None)
+                        && clipboard::write(hwnd, &text)
+                        && wp == 24
+                    {
+                        s.viewer.character('\x08');
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
+            }
             WM_CHAR => {
                 with_window::<A>(|s| {
                     let unit = wp as u16;
@@ -372,6 +541,22 @@ unsafe extern "system" fn procedure<A: Application>(
                 with_window::<A>(|s| {
                     if let Some(page) = &s.page {
                         let dy = (wp >> 16) as i16 as f32 * 48. / 120.;
+                        #[cfg(feature = "forms")]
+                        if let Some(flow) = s.viewer.flow(page) {
+                            let mut pt = windows_sys::Win32::Foundation::POINT {
+                                x: lp as i16 as i32,
+                                y: (lp >> 16) as i16 as i32,
+                            };
+                            windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
+                            let scale = s.size.2 as f32 / 96.;
+                            if flow.wheel(
+                                pt.x as f32 / scale,
+                                pt.y as f32 / scale + s.viewer.document_scroll(page).0,
+                                -dy,
+                            ) {
+                                return;
+                            }
+                        }
                         s.viewer
                             .scroll_by(page, s.size.1 as f32 * 96. / s.size.2 as f32, dy);
                     }
@@ -423,6 +608,16 @@ unsafe extern "system" fn procedure<A: Application>(
                         if let Some(page) = &s.page {
                             SetCapture(hwnd);
                             s.viewer.focus_at(page, x, y);
+                            #[cfg(feature = "text-input")]
+                            {
+                                KillTimer(hwnd, 3);
+                                if s.viewer.input_pointer(page, x, false, double) {
+                                    let delay = GetCaretBlinkTime();
+                                    if delay != u32::MAX {
+                                        SetTimer(hwnd, 3, delay.max(100), None);
+                                    }
+                                }
+                            }
                             s.viewer.click(page, x, y);
                             if GetCapture() != hwnd {
                                 s.viewer.release();
@@ -432,7 +627,14 @@ unsafe extern "system" fn procedure<A: Application>(
                             }
                             InvalidateRect(hwnd, null(), 0);
                         }
-                    } else if s.viewer.slide(x) {
+                    } else if cfg!(feature = "text-input")
+                        && wp & 1 != 0
+                        && GetCapture() == hwnd
+                        && s.page
+                            .as_ref()
+                            .is_some_and(|p| s.viewer.input_pointer(p, x, true, false))
+                        || s.viewer.slide(x)
+                    {
                         InvalidateRect(hwnd, null(), 0);
                     }
                 });
@@ -441,6 +643,15 @@ unsafe extern "system" fn procedure<A: Application>(
                 }
             }
             WM_CAPTURECHANGED | WM_KILLFOCUS | WM_LBUTTONUP | WM_CANCELMODE => {
+                #[cfg(feature = "text-input")]
+                if msg == WM_KILLFOCUS {
+                    KillTimer(hwnd, 3);
+                    with_window::<A>(|s| {
+                        if s.viewer.input_blink(true) {
+                            InvalidateRect(hwnd, null(), 0);
+                        }
+                    });
+                }
                 if GetCapture() == hwnd && msg != WM_CAPTURECHANGED {
                     ReleaseCapture();
                 } else {
@@ -472,6 +683,7 @@ unsafe extern "system" fn procedure<A: Application>(
                     && GetClientRect(hwnd, &mut r) != 0
                     && r.right > 0
                     && r.bottom > 0
+                    && IsIconic(hwnd) == 0
                 {
                     with_window::<A>(|s| {
                         match s.paint(
@@ -484,7 +696,7 @@ unsafe extern "system" fn procedure<A: Application>(
                             Ok(()) => {
                                 s.failed = false;
                                 #[cfg(feature = "animation")]
-                                if s.viewer.animating() && IsIconic(hwnd) == 0 {
+                                if s.viewer.animating() {
                                     if s.tick.is_none() {
                                         s.clock.deadline = Instant::now() + s.clock.interval;
                                         s.clock.arm(hwnd);
@@ -502,20 +714,10 @@ unsafe extern "system" fn procedure<A: Application>(
                             }
                             Err(e) => {
                                 eprintln!("Direct2D: {e}");
-                                s.page = None;
-                                s.graphics = None;
-                                s.bitmap = None;
-                                // Fall back to the original target for drivers that reject bitmap presentation.
-                                #[cfg(feature = "gpu3d")]
-                                {
-                                    s.disable_swap = true;
-                                }
-                                s.use_hwnd = true;
-                                if s.failed {
-                                    PostQuitMessage(1);
-                                } else {
-                                    s.failed = true;
+                                if s.recover(e.code()) {
                                     InvalidateRect(hwnd, null(), 0);
+                                } else {
+                                    PostQuitMessage(1);
                                 }
                             }
                         }
@@ -543,7 +745,10 @@ unsafe extern "system" fn procedure<A: Application>(
                 DestroyWindow(hwnd);
             }
             WM_DESTROY => {
-                PostQuitMessage(0);
+                // Explicit teardown after a loop error already consumed WM_QUIT.
+                if STATE.with(|s| s.try_borrow().map_or(true, |state| state.is_some())) {
+                    PostQuitMessage(0);
+                }
             }
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
@@ -574,6 +779,8 @@ pub fn run<A: Application>(
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = WNDCLASSW {
+            #[cfg(feature = "text-input")]
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(procedure::<A>),
             hInstance: GetModuleHandleW(null()),
             lpszClassName: w!("SprigEmbedded"),
@@ -589,7 +796,12 @@ pub fn run<A: Application>(
             0,
             class.lpszClassName,
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW
+                | if cfg!(feature = "forms") {
+                    WS_CLIPCHILDREN
+                } else {
+                    0
+                },
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             w,
@@ -600,7 +812,9 @@ pub fn run<A: Application>(
             null(),
         );
         if hwnd.is_null() {
-            return Err(io::Error::last_os_error().into());
+            let error = io::Error::last_os_error();
+            UnregisterClassW(class.lpszClassName, class.hInstance);
+            return Err(error.into());
         }
         if viewer.accepts_file_drops() {
             DragAcceptFiles(hwnd, 1);
@@ -615,6 +829,8 @@ pub fn run<A: Application>(
         }));
         STATE.set(Some(Box::new(Window {
             viewer,
+            #[cfg(feature = "forms")]
+            fields: Default::default(),
             surrogate: None,
             graphics: None,
             bitmap: None,
@@ -635,7 +851,7 @@ pub fn run<A: Application>(
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         let mut msg = MSG::default();
-        loop {
+        let outcome: Result<(), Box<dyn std::error::Error>> = loop {
             #[cfg(feature = "animation")]
             {
                 let mut timer = null_mut();
@@ -658,28 +874,109 @@ pub fn run<A: Application>(
                             continue;
                         }
                         1 => continue,
-                        _ => return Err(io::Error::last_os_error().into()),
+                        _ => break Err(io::Error::last_os_error().into()),
                     }
                 }
             }
             match GetMessageW(&mut msg, null_mut(), 0, 0) {
-                -1 => return Err(io::Error::last_os_error().into()),
-                0 => break,
+                -1 => break Err(io::Error::last_os_error().into()),
+                0 if msg.wParam == 0 => break Ok(()),
+                0 => break Err("Window rendering failed".into()),
                 _ => {
+                    #[cfg(feature = "forms")]
+                    if widgets::route::<A>(hwnd, &msg) {
+                        continue;
+                    }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
             }
-        }
+        };
+        // Disconnect workers before dropping the application. Drop outside
+        // the TLS borrow so that reentrant destruction cannot borrow it twice.
         *destination.lock().unwrap() = None;
-        STATE.set(None);
-        if msg.wParam != 0 {
-            return Err("Window rendering failed".into());
+        drop(STATE.take());
+        DEFERRED.set(false);
+        if IsWindow(hwnd) != 0 {
+            DestroyWindow(hwnd);
         }
+        if UnregisterClassW(class.lpszClassName, class.hInstance) == 0 && outcome.is_ok() {
+            return Err(io::Error::last_os_error().into());
+        }
+        outcome
     }
-    Ok(())
 }
 
 #[cfg(any(test, feature = "probe"))]
 #[path = "window_test.rs"]
 pub mod window_test;
+
+#[cfg(feature = "text-input")]
+mod clipboard {
+    use super::*;
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{DataExchange::*, Memory::*},
+    };
+    const UNICODE: u32 = 13;
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+    pub fn read(hwnd: HWND) -> Option<String> {
+        unsafe {
+            if OpenClipboard(hwnd) == 0 {
+                return None;
+            }
+            let _guard = Open;
+            let handle = GetClipboardData(UNICODE);
+            if handle.is_null() {
+                return None;
+            }
+            let len = GlobalSize(handle) / 2;
+            if len == 0 || len > 8 * 1024 * 1024 {
+                return None;
+            }
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if ptr.is_null() {
+                return None;
+            }
+            let buf = std::slice::from_raw_parts(ptr, len);
+            let result = buf
+                .iter()
+                .position(|&n| n == 0)
+                .map(|n| String::from_utf16_lossy(&buf[..n]));
+            GlobalUnlock(handle);
+            result
+        }
+    }
+    pub fn write(hwnd: HWND, text: &str) -> bool {
+        let buf: Vec<_> = text.encode_utf16().chain([0]).collect();
+        unsafe {
+            if OpenClipboard(hwnd) == 0 {
+                return false;
+            }
+            let _guard = Open;
+            let handle = GlobalAlloc(GMEM_MOVEABLE, buf.len() * 2);
+            if handle.is_null() {
+                return false;
+            }
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if ptr.is_null() {
+                GlobalFree(handle);
+                return false;
+            }
+            ptr.copy_from_nonoverlapping(buf.as_ptr(), buf.len());
+            GlobalUnlock(handle);
+            if EmptyClipboard() == 0 || SetClipboardData(UNICODE, handle).is_null() {
+                GlobalFree(handle);
+                return false;
+            }
+            true
+        }
+    }
+}
